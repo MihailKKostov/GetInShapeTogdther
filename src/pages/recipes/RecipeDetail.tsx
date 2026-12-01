@@ -10,6 +10,7 @@ import { useWakeLock } from '../Activities';
 import { RecipesNav, Stars } from './bits';
 import { useRecipe } from './data';
 import { EstimateNutritionButton, GroceryModal, LogRecipeModal, PlanModal, ShareRecipeModal } from './dialogs';
+import { CalcNutritionButton } from './NutritionCalc';
 import { RecipeView, useScale } from './RecipeView';
 
 const AWAKE_KEY = 'wefit.cook.awake';
@@ -46,7 +47,12 @@ export default function RecipeDetail() {
   return (
     <div className="page">
       <RecipesNav />
-      <RecipeView r={recipe} scale={scale} header={
+      <RecipeView r={recipe} scale={scale}
+        onApplyNutrition={(perServing, nutritionCalc) => {
+          updateRecipe(uid, recipe.id, { perServing, perServingSource: 'usda', nutritionCalc });
+          toast(`${perServing.kcal} kcal per serving, calculated from USDA data`);
+        }}
+        header={
         <div className="col" style={{ gap: 6 }}>
           <div className="row between top">
             <h1 style={{ fontSize: 24 }}>{recipe.name}</h1>
@@ -90,6 +96,7 @@ export default function RecipeDetail() {
           {!recipe.perServing && (
             <div className="warn-box row wrap" style={{ gap: 8 }}>
               <span className="grow">No nutrition per serving yet — needed to log it to your diary.</span>
+              <CalcNutritionButton recipe={recipe} className="btn soft" />
               <EstimateNutritionButton recipe={recipe} />
               <Link className="btn sm" to={`/recipes/${recipe.id}/edit`}>Enter manually</Link>
             </div>

@@ -1,3 +1,4 @@
+import type { NutritionCalcSettings } from '../lib/recipes/nutritionCalc';
 import type { Timestamp } from 'firebase/firestore';
 
 export type Units = 'metric' | 'imperial';
@@ -330,7 +331,10 @@ export interface RecipeSnapshot {
   nutrition: string;
   /** Structured nutrition for ONE serving, used to log the recipe to the diary. */
   perServing: Nutrients | null;
-  perServingSource?: 'recipe' | 'manual' | 'ai' | null;
+  /** Where perServing came from: the recipe's page, typed in, AI, or calculated from the ingredients with USDA data. */
+  perServingSource?: 'recipe' | 'manual' | 'ai' | 'usda' | null;
+  /** Settings of the USDA calculation (servings and per-ingredient corrections), so its breakdown can be reopened. */
+  nutritionCalc?: NutritionCalcSettings | null;
   servings: string;
   prepTime: string;
   cookTime: string;

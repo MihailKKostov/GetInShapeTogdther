@@ -30,7 +30,7 @@ export const MEAL_LABELS: Record<Meal, string> = { breakfast: 'Breakfast', lunch
 
 export function emptyRecipe(): RecipeSnapshot {
   return {
-    name: '', description: '', ingredients: '', directions: '', notes: '', nutrition: '', perServing: null, perServingSource: null,
+    name: '', description: '', ingredients: '', directions: '', notes: '', nutrition: '', perServing: null, perServingSource: null, nutritionCalc: null,
     servings: '', prepTime: '', cookTime: '', totalTime: '', difficulty: '', source: '', sourceUrl: '', imageUrl: '',
     photos: [], categories: [],
   };

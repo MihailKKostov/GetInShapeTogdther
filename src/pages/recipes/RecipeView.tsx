@@ -1,12 +1,14 @@
 // Read/cook view of a recipe (RecipeMan: RecipeDetailScreen). Used for your own recipes and for
 // recipes friends share in the feed.
 import { Fragment, useMemo, useState, type ReactNode } from 'react';
-import type { RecipeSnapshot } from '../../data/types';
+import type { Nutrients, RecipeSnapshot } from '../../data/types';
+import type { NutritionCalcSettings } from '../../lib/recipes/nutritionCalc';
 import { Lightbox, NumInput, Seg } from '../../components/ui';
 import { findTimers } from '../../lib/recipes/durations';
 import { headerText, isHeader, roundForDisplay, servingsNumber, transformIngredient, type UnitSystem } from '../../lib/recipes/ingredients';
 import { fmtNum } from '../../lib/units';
 import { RecipeImage } from './bits';
+import { CalcNutritionModal, nutritionSourceLabel } from './NutritionCalc';
 import { useTimers } from './timers';
 
 const FACTORS: { v: string; l: string }[] = [{ v: '0.5', l: '½×' }, { v: '1', l: '1×' }, { v: '2', l: '2×' }, { v: '3', l: '3×' }];
@@ -17,8 +19,10 @@ export function useScale(r: RecipeSnapshot) {
   return { base, factor, setFactor };
 }
 
-export function RecipeView({ r, header, children, scale }: {
+export function RecipeView({ r, header, children, scale, onApplyNutrition }: {
   r: RecipeSnapshot; header?: ReactNode; children?: ReactNode; scale: ReturnType<typeof useScale>;
+  /** Your own recipe: lets the USDA breakdown save its result. Friends' recipes show it read-only. */
+  onApplyNutrition?: (perServing: Nutrients, settings: NutritionCalcSettings) => void;
 }) {
   const { start } = useTimers();
   const [units, setUnits] = useState<UnitSystem>('original');
@@ -26,6 +30,7 @@ export function RecipeView({ r, header, children, scale }: {
   const [step, setStep] = useState<number | null>(null);
   const [zoom, setZoom] = useState<string | null>(null);
   const [showNutrition, setShowNutrition] = useState(false);
+  const [calcOpen, setCalcOpen] = useState(false);
   const { base, factor, setFactor } = scale;
   const photos = useMemo(() => [r.imageUrl, ...(r.photos ?? []).map((p) => p.url)].filter(Boolean), [r.imageUrl, r.photos]);
   const ingredients = r.ingredients.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
@@ -86,7 +91,7 @@ export function RecipeView({ r, header, children, scale }: {
 
       {r.perServing && (
         <section className="panel">
-          <div className="panel-h"><span className="t">Nutrition</span><span className="sp" /><span className="small muted">per serving{r.perServingSource === 'ai' ? ' · AI estimate' : ''}</span></div>
+          <div className="panel-h"><span className="t">Nutrition</span><span className="sp" /><span className="small muted">per serving{r.perServingSource ? ` · ${nutritionSourceLabel(r.perServingSource)}` : ''}</span></div>
           <div className="panel-b">
             <div className="summary-nums">
               <div><b>{fmtNum(r.perServing.kcal)}</b><span>kcal</span></div>
@@ -95,12 +100,19 @@ export function RecipeView({ r, header, children, scale }: {
               <div><b style={{ color: 'var(--fat)' }}>{fmtNum(r.perServing.fat)} g</b><span>fat</span></div>
               {r.perServing.fiber != null && <div><b>{fmtNum(r.perServing.fiber)} g</b><span>fiber</span></div>}
             </div>
-            {r.nutrition && (
-              <>
-                <button className="btn ghost sm" style={{ paddingLeft: 0, marginTop: 6 }} onClick={() => setShowNutrition((x) => !x)}>{showNutrition ? 'Hide' : 'Show'} full nutrition</button>
-                {showNutrition && <pre className="small muted" style={{ whiteSpace: 'pre-wrap', margin: 0, fontFamily: 'inherit' }}>{r.nutrition}</pre>}
-              </>
-            )}
+            <div className="row wrap" style={{ gap: 4, marginTop: 6 }}>
+              {ingredients.length > 0 && (
+                <button className="btn ghost sm" style={{ paddingLeft: 0 }} onClick={() => setCalcOpen(true)}>
+                  🧮 {r.perServingSource === 'usda' ? 'How it’s calculated' : 'Check against USDA data'}
+                </button>
+              )}
+              {r.nutrition && (
+                <button className="btn ghost sm" onClick={() => setShowNutrition((x) => !x)}>
+                  {showNutrition ? 'Hide' : 'Show'} {r.perServingSource === 'recipe' ? 'full nutrition' : 'nutrition as published'}
+                </button>
+              )}
+            </div>
+            {showNutrition && r.nutrition && <pre className="small muted" style={{ whiteSpace: 'pre-wrap', margin: 0, fontFamily: 'inherit' }}>{r.nutrition}</pre>}
           </div>
         </section>
       )}
@@ -174,6 +186,7 @@ export function RecipeView({ r, header, children, scale }: {
         </div>
       )}
       {zoom && <Lightbox src={zoom} onClose={() => setZoom(null)} />}
+      {calcOpen && <CalcNutritionModal recipe={r} editable={!!onApplyNutrition} onApply={onApplyNutrition} onClose={() => setCalcOpen(false)} />}
     </div>
   );
 }

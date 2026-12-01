@@ -35,7 +35,8 @@ The **Recipes** tab brings in everything from the RecipeMan Android app:
 | **Menus** | Reusable groups of meals you add to the plan in one go. |
 | **Groceries** | Multiple lists grouped by aisle (guessed automatically) or by recipe. Matching quantities are combined ("1 cup flour" + "2 cups flour" = "3 cups flour"). Share a list, or move bought items to the pantry. |
 | **Pantry** | Quantities, purchase and expiry dates, expiring-soon warnings. Ingredients you already have start unticked when you add a recipe to the grocery list. |
-| **Logging meals** | Recipes carry **nutrition per serving**: imported from the page, read from Paprika's nutrition text, typed in, or estimated with AI from the ingredients. Ways to log: *Log to diary* from a recipe, *Add food → Recipe* in the diary, a one-tap *Log* on planned meals (shown in the diary and the plan), or **Auto-log planned meals**, which logs planned recipes once their meal time passes (breakfast 10:00, lunch 14:00, snack 17:00, dinner 20:00). Auto-log catches up on the last 7 days, skips days you've completed, and can't double-log from two devices. |
+| **Nutrition from ingredients** | *🧮 Calculate from ingredients* works out a recipe's nutrition with [USDA FoodData Central](https://fdc.nal.usda.gov/) data (bundled, no API key, free). Each ingredient is matched to a USDA food, its amount converted to grams with USDA's household measures ("2 cup × 125 g (USDA: 1 cup = 125 g) = 250 g"), and USDA's values per 100 g scaled to that weight. The breakdown shows every ingredient's food (linked to its USDA page), weight and macros, how many ingredients were counted, and the sources and limits of the method. Ingredients without an amount, unknown pack sizes and foods USDA doesn't have are listed as *not counted* instead of guessed; assumed sizes and can weights are marked as estimates. *Adjust* lets you pick a different USDA food, enter grams or leave an ingredient out; your corrections are saved with the recipe. It's offered in the editor's Nutrition panel, on a recipe without nutrition, in *Log to diary*, and as *Check against USDA data* / *How it's calculated* on any recipe (read-only on friends' recipes). |
+| **Logging meals** | Recipes carry **nutrition per serving**: imported from the page, read from Paprika's nutrition text, typed in, calculated from the ingredients with USDA data, or estimated with AI from the ingredients. The recipe page says which. Ways to log: *Log to diary* from a recipe, *Add food → Recipe* in the diary, a one-tap *Log* on planned meals (shown in the diary and the plan), or **Auto-log planned meals**, which logs planned recipes once their meal time passes (breakfast 10:00, lunch 14:00, snack 17:00, dinner 20:00). Auto-log catches up on the last 7 days, skips days you've completed, and can't double-log from two devices. |
 | **Sharing** | *Share* posts a recipe to the friends feed. Friends can open the full recipe, react, and *Add to my recipes* straight from the post. Friends can also browse your whole recipe book on your profile and copy recipes from it (your ratings, favourites and cooking history stay yours). |
 
 Your recipe book is visible to friends (read-only) unless you turn off **Recipe book** under Settings → Privacy or on your profile. Grocery lists, the meal plan, pantry and menus are always private.
@@ -174,6 +175,8 @@ src/data/types.ts                data model
 src/data/api.ts                  all Firestore / Storage writes
 src/hooks/                       session (auth/profile/friends), live queries, async action states
 src/lib/                         nutrition math (Mifflin–St Jeor, MET), units, GPS/GPX, images, food search
+src/lib/recipes/usda.ts, nutritionCalc.ts   recipe nutrition from ingredients (USDA matching, grams, totals)
+public/nutrition/                USDA FoodData Central foods and household measures (built by tools/build_usda_dataset.py)
 src/components/                  UI kit, charts, route trace, posts, reactions, emoji picker, food picker
 src/pages/                       Feed, Diary, Activities, Record, Profile, Friends, Invite, Settings, Emojis, Setup, Login
 ```
@@ -194,5 +197,9 @@ posts/{id}                      feed posts (status | photo | activity | day)
 posts/{id}/reactions/{uid}      one doc per reacting user: { emojis: [] }
 emojis/{name}                   shared custom emoji pool
 ```
+
+### Nutrition data
+
+Recipe nutrition from ingredients uses U.S. Department of Agriculture, Agricultural Research Service, *FoodData Central: SR Legacy* (April 2018), https://fdc.nal.usda.gov/ — public domain. `tools/build_usda_dataset.py` rebuilds `public/nutrition/` from USDA's CSV download (6,781 foods, their nutrients per 100 g and household measures; fast food, restaurant and baby food categories are left out). `tools/usda_aliases.tsv` maps common recipe wording ("all-purpose flour", "courgette") to specific USDA foods, and the script checks that every entry exists. The same files are bundled in the RecipeMan Android app. The data (~1 MB, compressed in transit) is downloaded the first time someone opens a calculation.
 
 The feed runs one live query per friend (`authorId == X && visibility == 'friends'`) and merges the results. This is because Firestore security rules must be able to prove every query is allowed. It suits groups of up to a few dozen friends.
