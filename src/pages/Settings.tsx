@@ -2,6 +2,7 @@ import { InstallPanel } from '../components/Install';
 import { useEffect, useRef, useState } from 'react';
 import { useAiSettings } from '../components/PhotoTab';
 import { AI_MODELS, aiSettings, testKey } from '../lib/foodPhoto';
+import { PRODUCT_COUNTRIES, productCountry, setProductCountry } from '../lib/foodSearch';
 import { signOut, sendPasswordResetEmail } from 'firebase/auth';
 import { auth } from '../firebase';
 import { displayName, saveSettings, setSharing, updateProfile, uploadAvatar } from '../data/api';
@@ -24,6 +25,7 @@ export default function Settings() {
       <GoalsSection />
       <PrivacySection />
       <AiSection />
+      <FoodDatabaseSection />
       <AppearanceSection />
       <InstallPanel />
       <AccountSection />
@@ -236,6 +238,28 @@ type Theme = 'auto' | 'light' | 'dark';
 export function applyTheme(t: Theme) {
   if (t === 'auto') document.documentElement.removeAttribute('data-theme');
   else document.documentElement.setAttribute('data-theme', t);
+}
+
+/** Which country's products the food search lists first (Open Food Facts). Stored on this device. */
+function FoodDatabaseSection() {
+  const [c, setC] = useState(productCountry);
+  return (
+    <section id="food-database" style={{ scrollMarginTop: 64 }}>
+      <Panel title="Food database">
+        <div className="col">
+          <label className="f"><span>Products from</span>
+            <select value={c} onChange={(e) => { setC(e.target.value); setProductCountry(e.target.value); }}>
+              {PRODUCT_COUNTRIES.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
+            </select>
+          </label>
+          <p className="small muted" style={{ margin: 0 }}>
+            Searching for foods lists products sold in this country first (supermarket and brand products from Open Food Facts,
+            a free, open product database), then others when there are few matches.
+          </p>
+        </div>
+      </Panel>
+    </section>
+  );
 }
 
 function AppearanceSection() {
