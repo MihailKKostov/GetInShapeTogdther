@@ -10,6 +10,7 @@ import { estimateRecipeNutrition } from '../../lib/recipes/aiNutrition';
 import { parseNutritionText } from '../../lib/recipes/nutritionText';
 import { NUTRIENT_LABELS } from '../../lib/nutrition';
 import { RecipeImage, RecipesNav, Stars } from './bits';
+import { CalcNutritionModal } from './NutritionCalc';
 import { useRecipe, useRecipes } from './data';
 
 export const DRAFT_KEY = 'wefit.recipe.draft';
@@ -56,6 +57,7 @@ function EditorForm({ id, initial }: { id: string | null; initial: Recipe | null
   const [nvals, setNvals] = useState<NVals>(() => toVals(r.perServing));
   const [nSource, setNSource] = useState(r.perServingSource ?? null);
   const [catInput, setCatInput] = useState('');
+  const [calcOpen, setCalcOpen] = useState(false);
   const [aiNote] = useState<string | null>(() => {
     if (initial || !location.search.includes('draft=1')) return null;
     try { return sessionStorage.getItem(DRAFT_AI_NOTE_KEY); } catch { return null; }
@@ -130,7 +132,7 @@ function EditorForm({ id, initial }: { id: string | null; initial: Recipe | null
       {aiNote != null && (
         <div className="warn-box small">
           <b>✨ Drafted by AI from your photo.</b> Quantities, steps and nutrition are estimates: adjust anything below, then save.
-          After changing ingredients, use <b>Estimate with AI</b> under Nutrition to recalculate.
+          After changing ingredients, use <b>Calculate from ingredients</b> (USDA data, shows its working) or <b>Estimate with AI</b> under Nutrition to recalculate.
           {aiNote && <div className="muted" style={{ marginTop: 4 }}>{aiNote}</div>}
         </div>
       )}
@@ -204,10 +206,11 @@ function EditorForm({ id, initial }: { id: string | null; initial: Recipe | null
         <textarea rows={8} value={r.directions} onChange={(e) => set('directions', e.target.value)} placeholder={'One step per line. Times like "bake 25 minutes" become timers.'} />
       </Panel>
 
-      <Panel title="Nutrition per serving" right={nSource === 'ai' ? <span className="pill">AI estimate</span> : undefined}>
+      <Panel title="Nutrition per serving" right={nSource === 'ai' ? <span className="pill">AI estimate</span> : nSource === 'usda' ? <span className="pill ok">USDA calculated</span> : undefined}>
         <div className="col">
-          <p className="small muted" style={{ margin: 0 }}>Needed to log this recipe to your food diary.</p>
+          <p className="small muted" style={{ margin: 0 }}>Needed to log this recipe to your food diary. <b>Calculate from ingredients</b> uses USDA data and shows how each number is worked out.</p>
           <div className="row wrap">
+            <button type="button" className="btn sm soft" onClick={() => setCalcOpen(true)} disabled={!r.ingredients.trim()}>🧮 Calculate from ingredients</button>
             {r.nutrition && <button type="button" className="btn sm" onClick={fromText}>Read from nutrition text</button>}
             {key
               ? <ActionButton size="sm" variant="soft" state={estimate.state} pendingLabel="Estimating…" onClick={() => estimate.run()} disabled={!r.ingredients.trim()}>✨ Estimate with AI</ActionButton>
@@ -221,6 +224,10 @@ function EditorForm({ id, initial }: { id: string | null; initial: Recipe | null
               </label>
             ))}
           </div>
+          {calcOpen && (
+            <CalcNutritionModal recipe={r} editable onClose={() => setCalcOpen(false)}
+              onApply={(n, settings) => { setNvals(toVals(n)); setNSource('usda'); set('nutritionCalc', settings); }} />
+          )}
           <label className="f"><span>Nutrition text (as published)</span><textarea rows={3} value={r.nutrition} onChange={(e) => set('nutrition', e.target.value)} placeholder="Calories: 350&#10;Protein: 20 g" /></label>
         </div>
       </Panel>

@@ -1,0 +1,236 @@
+// Calculates a recipe's nutrition from its ingredients with USDA data, keeping every step so the
+// app can show how each number was reached. Ported from RecipeMan (nutrition/NutritionCalculator.kt).
+//
+// For each ingredient line: match a USDA food, convert the amount to grams (weights as written,
+// USDA household measures for cups/spoons/pieces, package weights written in the line), and scale
+// USDA's per-100 g values. Lines that can't be weighed are listed as not counted, never guessed.
+import type { Nutrients } from '../../data/types';
+import { ingredientLines, isHeader, parseIngredient, trimDecimal, type ParsedIngredient } from './ingredients.ts';
+import { addNutrients, matchText, scaleNutrients, type FoodMatch, type UsdaDatabase, type UsdaFood, type UsdaNutrients } from './usda.ts';
+
+/** counted: weight from the recipe or a USDA measure. estimated: involved an assumption. skipped: not in the totals. */
+export type LineStatus = 'counted' | 'estimated' | 'skipped';
+
+/** A correction for one ingredient line, stored with the recipe. */
+export interface CalcOverride { line: string; fdcId?: number | null; grams?: number | null; excluded?: boolean }
+
+/** What's saved on a recipe so the breakdown can be reopened exactly as it was applied. */
+export interface NutritionCalcSettings { servings: number; overrides: CalcOverride[] }
+
+export interface LineResult {
+  line: string;
+  match: FoodMatch | null;
+  grams: number | null;
+  /** How the weight was worked out, e.g. "2 cup × 125 g (USDA: 1 cup = 125 g) = 250 g". */
+  gramsHow: string;
+  nutrients: UsdaNutrients | null;
+  status: LineStatus;
+  note: string;
+}
+
+export interface CalcResult {
+  lines: LineResult[];
+  total: UsdaNutrients;
+  servings: number;
+  perServing: UsdaNutrients;
+  counted: number;
+  estimated: number;
+  skipped: number;
+}
+
+const ML_PER_TSP = 4.92892;
+const MASS_G: Record<string, number> = { g: 1, kg: 1000, mg: 0.001, oz: 28.3495, lb: 453.592 };
+const TSP_PER: Record<string, number> = {
+  tsp: 1, tbsp: 3, cup: 48, 'fl oz': 6, pint: 96, quart: 192, gallon: 768,
+  ml: 1 / ML_PER_TSP, l: 1000 / ML_PER_TSP, cl: 10 / ML_PER_TSP, dl: 100 / ML_PER_TSP,
+};
+const MEASURE_WORDS: [string[], string][] = [
+  [['clove', 'cloves'], 'clove'], [['slice', 'slices'], 'slice'], [['stick', 'sticks'], 'stick'], [['sprig', 'sprigs'], 'sprig'],
+  [['stalk', 'stalks'], 'stalk'], [['leaf', 'leaves'], 'leaf'], [['head', 'heads'], 'head'], [['can', 'cans'], 'can'], [['tin', 'tins'], 'tin'],
+];
+const CONTAINERS = ['pack', 'packet', 'bag', 'box', 'punnet', 'tub', 'carton', 'jar', 'bottle', 'pouch'];
+
+export function fmtG(d: number): string {
+  if (d >= 100) return String(Math.round(d));
+  if (d >= 10) return trimDecimal(d, 1);
+  return trimDecimal(d, 2);
+}
+
+const words = (s: string) => s.toLowerCase().split(/[^a-z]+/);
+
+function measureWord(rest: string): string | null {
+  const w = words(rest);
+  for (const [forms, key] of MEASURE_WORDS) if (w.some((x) => forms.includes(x))) return key;
+  return null;
+}
+
+function containerWord(rest: string): string | null {
+  const w = words(rest);
+  return CONTAINERS.find((c) => w.some((x) => x === c || x === `${c}s` || x === `${c}es`)) ?? null;
+}
+
+interface Weight { grams: number; how: string; estimated: boolean }
+
+/** A weight written in the line: "(14 oz)", "(650g)". */
+function packageWeight(line: string): { grams: number; text: string; index: number } | null {
+  const m = /\(\s*(\d+(?:[.,]\d+)?)\s*-?\s*(g|grams?|kg|oz|ounces?|lbs?|pounds?|ml)\b[^)]*\)/i.exec(line);
+  if (!m) return null;
+  const n = Number(m[1].replace(',', '.'));
+  const u = m[2].toLowerCase();
+  const per = u.startsWith('g') || u === 'ml' ? 1 : u === 'kg' ? 1000 : u.startsWith('oz') || u.startsWith('ounce') ? 28.3495 : u.startsWith('lb') || u.startsWith('pound') ? 453.592 : null;
+  if (per == null || !Number.isFinite(n)) return null;
+  return { grams: n * per, text: `${m[1]} ${m[2]} (from the recipe)`, index: m.index };
+}
+
+function gramsPerTsp(food: UsdaFood) {
+  for (const [key, tsps] of [['tsp', 1], ['tbsp', 3], ['cup', 48], ['floz', 6]] as const) {
+    const p = food.portions[key];
+    if (p) return { perTsp: p.grams / tsps, portion: p };
+  }
+  return null;
+}
+
+function weigh(p: ParsedIngredient, food: UsdaFood, line: string): Weight | null {
+  if (p.quantity == null) return null;
+  const q = p.quantityEnd != null ? (p.quantity + p.quantityEnd) / 2 : p.quantity;
+  const qText = fmtG(q) + (p.quantityEnd != null ? ` (middle of ${fmtG(p.quantity)}–${fmtG(p.quantityEnd)})` : '');
+  const unit = p.unit;
+
+  // 1. Plain weights.
+  if (unit && MASS_G[unit] != null) {
+    const g = q * MASS_G[unit];
+    return { grams: g, how: unit === 'g' ? `${fmtG(g)} g` : `${qText} ${unit} = ${fmtG(g)} g`, estimated: false };
+  }
+
+  // 2. A weight written in the line. Right after the number or with a container ("1 (14 oz) can",
+  //    "1 can (400 g)") it's per item; after the name ("3 chicken breasts (650 g)") it's the total.
+  const pw = packageWeight(line);
+  if (pw) {
+    const afterNumber = /^\s*[\d\s/.,½⅓⅔¼¾⅛-]+\s*$/.test(line.slice(0, pw.index));
+    const container = ['can', 'package', 'jar', 'bottle', 'stick', 'piece'].includes(unit ?? '') || containerWord(p.rest) != null;
+    if (afterNumber || container) {
+      const g = q * pw.grams;
+      return { grams: g, how: `${qText} × ${pw.text} = ${fmtG(g)} g`, estimated: false };
+    }
+    if (!unit) return { grams: pw.grams, how: `${pw.text} for the whole amount`, estimated: false };
+  }
+
+  // 3. Volumes, with USDA's household measures for this food.
+  if (unit && TSP_PER[unit] != null) {
+    const tsps = q * TSP_PER[unit];
+    const own = food.portions[unit === 'fl oz' ? 'floz' : unit];
+    if (own) {
+      const g = q * own.grams;
+      return { grams: g, how: `${qText} ${unit} × ${fmtG(own.grams)} g (USDA: ${own.label}) = ${fmtG(g)} g`, estimated: false };
+    }
+    const vol = gramsPerTsp(food);
+    if (vol) {
+      const g = tsps * vol.perTsp;
+      return { grams: g, how: `${qText} ${unit}, scaled from USDA's “${vol.portion.label}” = ${fmtG(g)} g`, estimated: false };
+    }
+    const g = tsps * ML_PER_TSP;
+    return { grams: g, how: `${qText} ${unit} ≈ ${fmtG(g)} ml, assuming 1 g per ml (USDA has no volume measure for this food) = ${fmtG(g)} g`, estimated: true };
+  }
+
+  // 4. Pinch / dash: fractions of a teaspoon.
+  if (unit === 'pinch' || unit === 'dash') {
+    const own = food.portions[unit];
+    if (own) {
+      const g = q * own.grams;
+      return { grams: g, how: `${qText} ${unit} × ${fmtG(own.grams)} g (USDA: ${own.label}) = ${fmtG(g)} g`, estimated: false };
+    }
+    const vol = gramsPerTsp(food);
+    if (vol) {
+      const g = q * (unit === 'pinch' ? 1 / 16 : 1 / 8) * vol.perTsp;
+      return { grams: g, how: `${qText} ${unit} ≈ ${unit === 'pinch' ? '1/16' : '1/8'} tsp = ${fmtG(g)} g`, estimated: true };
+    }
+  }
+
+  // 5. Countable things: cloves, slices… (also after the name: "3 garlic cloves"), or whole items ("2 eggs").
+  const measure = unit ?? measureWord(p.rest);
+  if (measure) {
+    const key = measure === 'tin' ? 'can' : measure;
+    const own = food.portions[key];
+    if (!own) return null;
+    const g = q * own.grams;
+    const vague = key === 'can';
+    return {
+      grams: g,
+      how: `${qText} ${measure} × ${fmtG(own.grams)} g (USDA: ${own.label}) = ${fmtG(g)} g${vague ? '. Can sizes vary; enter grams if yours is different.' : ''}`,
+      estimated: vague,
+    };
+  }
+  if (containerWord(p.rest)) return null;
+  const lower = line.toLowerCase();
+  const stated = /\b(extra[- ]large|jumbo)\b/.test(lower) ? 'xlarge' : /\blarge\b/.test(lower) ? 'large'
+    : /\bmedium\b/.test(lower) ? 'medium' : /\bsmall\b/.test(lower) ? 'small' : null;
+  const pick = (stated ? food.portions[stated] : undefined)
+    ?? ['each', 'medium', 'large', 'piece', 'small', 'serving'].map((k) => food.portions[k]).find(Boolean);
+  if (!pick) return null;
+  const g = q * pick.grams;
+  const assumed = (stated == null || pick.unit !== stated) && pick.unit !== 'each';
+  return {
+    grams: g,
+    how: `${qText} × ${fmtG(pick.grams)} g (USDA: ${pick.label})${assumed ? `, size not stated so ${pick.unit} assumed` : ''} = ${fmtG(g)} g`,
+    estimated: assumed,
+  };
+}
+
+function skipReason(p: ParsedIngredient): string {
+  if (p.quantity == null) return 'No amount given (e.g. “to taste”), so it isn’t counted. Adjust it to enter a weight.';
+  const c = ['package', 'jar', 'bottle', 'bunch', 'handful'].includes(p.unit ?? '') ? p.unit : containerWord(p.rest);
+  if (c) return `${c[0].toUpperCase()}${c.slice(1)} sizes vary, so it isn’t counted. Adjust it to enter grams.`;
+  return `Couldn’t work out the weight of “${p.unit ?? 'one'}” for this food. Adjust it to enter grams.`;
+}
+
+export function calculateLine(db: UsdaDatabase, line: string, o?: CalcOverride): LineResult {
+  const parsed = parseIngredient(line);
+  const chosen = o?.fdcId != null ? db.food(o.fdcId) : undefined;
+  const auto = chosen ? { food: chosen, kind: 'user' as const } : db.match(parsed.rest || line);
+  const base = { line, grams: null, gramsHow: '', nutrients: null };
+  if (o?.excluded) return { ...base, match: auto, status: 'skipped', note: 'Left out by you' };
+  if (!auto) return { ...base, match: null, status: 'skipped', note: 'No matching food in the USDA data. Adjust it to choose one.' };
+
+  let match: FoodMatch = auto;
+  let w: Weight | null = o?.grams != null && o.grams > 0 ? { grams: o.grams, how: `${fmtG(o.grams)} g (entered by you)`, estimated: false } : weigh(parsed, auto.food, line);
+  // "2 peppers": counted, but the matched food (black pepper) can't be counted. Try a variant USDA lists by the piece.
+  if (!w && auto.kind !== 'user' && parsed.quantity != null && !parsed.unit && !containerWord(parsed.rest)) {
+    const name = matchText(parsed.rest);
+    const seen = new Set<number>();
+    for (const alt of [...db.relatedCurated(name), ...db.search(name, 15)]) {
+      if (seen.has(alt.fdcId)) continue;
+      seen.add(alt.fdcId);
+      const aw = weigh(parsed, alt, line);
+      if (aw) { match = { food: alt, kind: 'guess' }; w = aw; break; }
+    }
+  }
+  if (!w) return { ...base, match: auto, status: 'skipped', note: skipReason(parsed) };
+  const status: LineStatus = w.estimated || match.kind === 'guess' ? 'estimated' : 'counted';
+  const note = match.kind === 'guess' ? 'Closest USDA food by name. Check it’s right, or adjust it to choose another.'
+    : w.estimated ? 'Weight is an estimate.' : '';
+  return { line, match, grams: w.grams, gramsHow: w.how, nutrients: scaleNutrients(match.food.per100g, w.grams / 100), status, note };
+}
+
+export function calculateRecipe(db: UsdaDatabase, ingredients: string, servings: number, overrides: CalcOverride[] = []): CalcResult {
+  const byLine = new Map(overrides.map((o) => [o.line, o]));
+  const lines = ingredientLines(ingredients).filter((l) => !isHeader(l)).map((l) => calculateLine(db, l, byLine.get(l)));
+  const total = lines.reduce<UsdaNutrients>((t, l) => (l.nutrients ? addNutrients(t, l.nutrients) : t), { kcal: 0, protein: 0, carbs: 0, fat: 0 });
+  const s = servings > 0 ? servings : 1;
+  return {
+    lines, total, servings: s, perServing: scaleNutrients(total, 1 / s),
+    counted: lines.filter((l) => l.status !== 'skipped').length,
+    estimated: lines.filter((l) => l.status === 'estimated').length,
+    skipped: lines.filter((l) => l.status === 'skipped').length,
+  };
+}
+
+/** The per-serving result in WeFit's diary format (same rounding as logged entries). */
+export function toNutrients(n: UsdaNutrients): Nutrients {
+  const r1 = (v: number | undefined) => (v == null ? undefined : Math.round(v * 10) / 10);
+  const out: Nutrients = { kcal: Math.round(n.kcal ?? 0), protein: r1(n.protein) ?? 0, carbs: r1(n.carbs) ?? 0, fat: r1(n.fat) ?? 0 };
+  if (n.fiber != null) out.fiber = r1(n.fiber);
+  if (n.sugar != null) out.sugar = r1(n.sugar);
+  if (n.satFat != null) out.satFat = r1(n.satFat);
+  if (n.sodiumMg != null) out.sodiumMg = Math.round(n.sodiumMg);
+  return out;
+}

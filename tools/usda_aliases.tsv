@@ -1,0 +1,314 @@
+# Ingredient name (as written in recipes, lower case)	Exact USDA SR Legacy description
+# Longest matching name wins, so "brown sugar" beats "sugar". Checked by build_usda_dataset.py.
+all-purpose flour	Wheat flour, white, all-purpose, enriched, bleached
+plain flour	Wheat flour, white, all-purpose, enriched, bleached
+flour	Wheat flour, white, all-purpose, enriched, bleached
+bread flour	Wheat flour, white, bread, enriched
+cake flour	Wheat flour, white, cake, enriched
+self-raising flour	Wheat flour, white, all-purpose, self-rising, enriched
+self-rising flour	Wheat flour, white, all-purpose, self-rising, enriched
+whole wheat flour	Wheat flour, whole-grain (Includes foods for USDA's Food Distribution Program)
+wholemeal flour	Wheat flour, whole-grain (Includes foods for USDA's Food Distribution Program)
+spelt flour	Spelt, uncooked
+almond flour	Nuts, almonds, blanched
+cornstarch	Cornstarch
+corn starch	Cornstarch
+cornflour	Cornstarch
+cornmeal	Cornmeal, whole-grain, yellow
+sugar	Sugars, granulated
+granulated sugar	Sugars, granulated
+white sugar	Sugars, granulated
+caster sugar	Sugars, granulated
+brown sugar	Sugars, brown
+light brown sugar	Sugars, brown
+dark brown sugar	Sugars, brown
+powdered sugar	Sugars, powdered
+icing sugar	Sugars, powdered
+confectioners sugar	Sugars, powdered
+honey	Honey
+maple syrup	Syrups, maple
+molasses	Molasses
+corn syrup	Syrups, corn, light
+agave nectar	Sweetener, syrup, agave
+baking soda	Leavening agents, baking soda
+bicarbonate of soda	Leavening agents, baking soda
+baking powder	Leavening agents, baking powder, double-acting, sodium aluminum sulfate
+yeast	Leavening agents, yeast, baker's, active dry
+active dry yeast	Leavening agents, yeast, baker's, active dry
+vanilla extract	Vanilla extract
+vanilla	Vanilla extract
+cocoa powder	Cocoa, dry powder, unsweetened
+cocoa	Cocoa, dry powder, unsweetened
+chocolate chip	Candies, semisweet chocolate
+semisweet chocolate	Candies, semisweet chocolate
+bittersweet chocolate	Chocolate, dark, 70-85% cacao solids
+dark chocolate	Chocolate, dark, 70-85% cacao solids
+milk chocolate	Candies, milk chocolate
+gelatin	Gelatins, dry powder, unsweetened
+salt	Salt, table
+sea salt	Salt, table
+kosher salt	Salt, table
+black pepper	Spices, pepper, black
+pepper	Spices, pepper, black
+cinnamon	Spices, cinnamon, ground
+nutmeg	Spices, nutmeg, ground
+cumin	Spices, cumin seed
+ground cumin	Spices, cumin seed
+paprika	Spices, paprika
+smoked paprika	Spices, paprika
+chili powder	Spices, chili powder
+cayenne	Spices, pepper, red or cayenne
+red pepper flakes	Spices, pepper, red or cayenne
+turmeric	Spices, turmeric, ground
+curry powder	Spices, curry powder
+garlic powder	Spices, garlic powder
+onion powder	Spices, onion powder
+oregano	Spices, oregano, dried
+dried oregano	Spices, oregano, dried
+thyme	Spices, thyme, dried
+dried thyme	Spices, thyme, dried
+basil	Basil, fresh
+fresh basil	Basil, fresh
+dried basil	Spices, basil, dried
+parsley	Parsley, fresh
+fresh parsley	Parsley, fresh
+cilantro	Coriander (cilantro) leaves, raw
+coriander	Spices, coriander seed
+rosemary	Rosemary, fresh
+fresh rosemary	Rosemary, fresh
+dill	Dill weed, fresh
+mint	Spearmint, fresh
+ginger	Ginger root, raw
+fresh ginger	Ginger root, raw
+ground ginger	Spices, ginger, ground
+bay leaf	Spices, bay leaf
+bay leaves	Spices, bay leaf
+cloves	Spices, cloves, ground
+allspice	Spices, allspice, ground
+cardamom	Spices, cardamom
+mustard powder	Spices, mustard seed, ground
+italian seasoning	Spices, poultry seasoning
+sesame seeds	Seeds, sesame seeds, whole, dried
+butter	Butter, salted
+unsalted butter	Butter, without salt
+salted butter	Butter, salted
+margarine	Margarine, regular, 80% fat, composite, stick, with salt
+olive oil	Oil, olive, salad or cooking
+extra virgin olive oil	Oil, olive, salad or cooking
+vegetable oil	Oil, vegetable, soybean, refined
+canola oil	Oil, canola
+sunflower oil	Oil, sunflower, linoleic (less than 60%)
+coconut oil	Oil, coconut
+sesame oil	Oil, sesame, salad or cooking
+oil	Oil, vegetable, soybean, refined
+shortening	Shortening, vegetable, household, composite
+milk	Milk, whole, 3.25% milkfat, with added vitamin D
+whole milk	Milk, whole, 3.25% milkfat, with added vitamin D
+skim milk	Milk, nonfat, fluid, with added vitamin A and vitamin D (fat free or skim)
+buttermilk	Milk, buttermilk, fluid, cultured, lowfat
+heavy cream	Cream, fluid, heavy whipping
+whipping cream	Cream, fluid, heavy whipping
+double cream	Cream, fluid, heavy whipping
+cream	Cream, fluid, heavy whipping
+single cream	Cream, fluid, light (coffee cream or table cream)
+half-and-half	Cream, fluid, half and half
+sour cream	Cream, sour, cultured
+creme fraiche	Cream, sour, cultured
+yogurt	Yogurt, plain, whole milk
+greek yogurt	Yogurt, Greek, plain, whole milk
+plain yogurt	Yogurt, plain, whole milk
+cream cheese	Cheese, cream
+cheddar	Cheese, cheddar (Includes foods for USDA's Food Distribution Program)
+cheddar cheese	Cheese, cheddar (Includes foods for USDA's Food Distribution Program)
+parmesan	Cheese, parmesan, grated
+parmesan cheese	Cheese, parmesan, grated
+mozzarella	Cheese, mozzarella, whole milk
+feta	Cheese, feta
+feta cheese	Cheese, feta
+ricotta	Cheese, ricotta, whole milk
+mascarpone	Cheese, cream
+cheese	Cheese, cheddar (Includes foods for USDA's Food Distribution Program)
+egg	Egg, whole, raw, fresh
+eggs	Egg, whole, raw, fresh
+egg yolk	Egg, yolk, raw, fresh
+egg white	Egg, white, raw, fresh
+condensed milk	Milk, canned, condensed, sweetened
+evaporated milk	Milk, canned, evaporated, with added vitamin D and without added vitamin A
+coconut milk	Nuts, coconut milk, canned (liquid expressed from grated meat and water)
+almond milk	Beverages, almond milk, sweetened, vanilla flavor, ready-to-drink
+chicken breast	Chicken, broiler or fryers, breast, skinless, boneless, meat only, raw
+chicken thigh	Chicken, broilers or fryers, dark meat, thigh, meat only, raw
+chicken	Chicken, broilers or fryers, meat only, raw
+ground beef	Beef, ground, 80% lean meat / 20% fat, raw
+beef mince	Beef, ground, 80% lean meat / 20% fat, raw
+minced beef	Beef, ground, 80% lean meat / 20% fat, raw
+beef	Beef, ground, 80% lean meat / 20% fat, raw
+steak	Beef, top sirloin, steak, separable lean and fat, trimmed to 1/8" fat, choice, raw
+ground pork	Pork, fresh, ground, raw
+pork	Pork, fresh, loin, whole, separable lean and fat, raw
+pork chop	Pork, fresh, loin, center loin (chops), bone-in, separable lean and fat, raw
+pork ribeye steak	Pork, fresh, loin, center rib (chops or roasts), boneless, separable lean and fat, raw
+bacon	Pork, cured, bacon, unprepared
+ham	Ham, sliced, regular (approximately 11% fat)
+sausage	Sausage, Italian, pork, mild, raw
+ground turkey	Turkey, Ground, raw
+turkey	Turkey, whole, meat only, raw
+lamb	Lamb, ground, raw
+salmon	Fish, salmon, Atlantic, farmed, raw
+tuna	Fish, tuna, light, canned in water, drained solids (Includes foods for USDA's Food Distribution Program)
+cod	Fish, cod, Atlantic, raw
+shrimp	Crustaceans, shrimp, raw
+prawns	Crustaceans, shrimp, raw
+tofu	Tofu, raw, firm, prepared with calcium sulfate
+onion	Onions, raw
+onions	Onions, raw
+red onion	Onions, raw
+yellow onion	Onions, raw
+shallot	Shallots, raw
+shallots	Shallots, raw
+green onion	Onions, spring or scallions (includes tops and bulb), raw
+spring onion	Onions, spring or scallions (includes tops and bulb), raw
+scallion	Onions, spring or scallions (includes tops and bulb), raw
+garlic	Garlic, raw
+garlic clove	Garlic, raw
+leek	Leeks, (bulb and lower leaf-portion), raw
+carrot	Carrots, raw
+carrots	Carrots, raw
+shredded carrot	Carrots, raw
+celery	Celery, raw
+potato	Potatoes, flesh and skin, raw
+potatoes	Potatoes, flesh and skin, raw
+sweet potato	Sweet potato, raw, unprepared (Includes foods for USDA's Food Distribution Program)
+tomato	Tomatoes, red, ripe, raw, year round average
+tomatoes	Tomatoes, red, ripe, raw, year round average
+cherry tomatoes	Tomatoes, red, ripe, raw, year round average
+chopped tomatoes	Tomatoes, red, ripe, canned, packed in tomato juice
+diced tomatoes	Tomatoes, red, ripe, canned, packed in tomato juice
+canned tomatoes	Tomatoes, red, ripe, canned, packed in tomato juice
+crushed tomatoes	Tomatoes, crushed, canned
+tomato paste	Tomato products, canned, paste, without salt added (Includes foods for USDA's Food Distribution Program)
+tomato puree	Tomato products, canned, puree, without salt added
+tomato purée	Tomato products, canned, paste, without salt added (Includes foods for USDA's Food Distribution Program)
+tomato sauce	Tomato products, canned, sauce
+passata	Tomato products, canned, puree, without salt added
+red pepper	Peppers, sweet, red, raw
+bell pepper	Peppers, sweet, red, raw
+green pepper	Peppers, sweet, green, raw
+pepper	Spices, pepper, black
+jalapeno	Peppers, jalapeno, raw
+zucchini	Squash, summer, zucchini, includes skin, raw
+courgette	Squash, summer, zucchini, includes skin, raw
+eggplant	Eggplant, raw
+aubergine	Eggplant, raw
+cucumber	Cucumber, with peel, raw
+lettuce	Lettuce, cos or romaine, raw
+spinach	Spinach, raw
+baby spinach	Spinach, raw
+mixed greens	Spinach, raw
+kale	Kale, raw
+cabbage	Cabbage, raw
+broccoli	Broccoli, raw
+cauliflower	Cauliflower, raw
+mushroom	Mushrooms, white, raw
+mushrooms	Mushrooms, white, raw
+corn	Corn, sweet, yellow, raw
+peas	Peas, green, raw
+green beans	Beans, snap, green, raw
+asparagus	Asparagus, raw
+avocado	Avocados, raw, all commercial varieties
+lemon	Lemons, raw, without peel
+lemon juice	Lemon juice, raw
+lime	Limes, raw
+lime juice	Lime juice, raw
+orange	Oranges, raw, all commercial varieties
+orange juice	Orange juice, raw (Includes foods for USDA's Food Distribution Program)
+apple	Apples, raw, with skin (Includes foods for USDA's Food Distribution Program)
+banana	Bananas, raw
+bananas	Bananas, raw
+ripe bananas	Bananas, raw
+strawberries	Strawberries, raw
+blueberries	Blueberries, raw
+raspberries	Raspberries, raw
+raisins	Raisins, dark, seedless (Includes foods for USDA's Food Distribution Program)
+dates	Dates, medjool
+cranberries	Cranberries, dried, sweetened (Includes foods for USDA's Food Distribution Program)
+pumpkin	Pumpkin, canned, without salt
+chickpeas	Chickpeas (garbanzo beans, bengal gram), mature seeds, canned, drained, rinsed in tap water
+canned chickpeas	Chickpeas (garbanzo beans, bengal gram), mature seeds, canned, drained, rinsed in tap water
+black beans	Beans, black, mature seeds, canned, low sodium
+kidney beans	Beans, kidney, red, mature seeds, canned, drained solids
+beans	Beans, kidney, red, mature seeds, canned, drained solids
+cannellini beans	Beans, white, mature seeds, canned
+lentils	Lentils, raw
+red lentils	Lentils, pink or red, raw
+rice	Rice, white, long-grain, regular, raw, enriched
+white rice	Rice, white, long-grain, regular, raw, enriched
+brown rice	Rice, brown, long-grain, raw (Includes foods for USDA's Food Distribution Program)
+basmati rice	Rice, white, long-grain, regular, raw, enriched
+quinoa	Quinoa, uncooked
+oats	Cereals, oats, regular and quick, not fortified, dry
+rolled oats	Cereals, oats, regular and quick, not fortified, dry
+pasta	Pasta, dry, enriched
+spaghetti	Pasta, dry, enriched
+penne	Pasta, dry, enriched
+noodles	Noodles, egg, dry, enriched
+couscous	Couscous, dry
+bread	Bread, white, commercially prepared (includes soft bread crumbs)
+breadcrumbs	Bread, crumbs, dry, grated, plain
+bread crumbs	Bread, crumbs, dry, grated, plain
+panko	Bread, crumbs, dry, grated, plain
+tortilla	Tortillas, ready-to-bake or -fry, flour, refrigerated
+almonds	Nuts, almonds
+walnuts	Nuts, walnuts, english
+pecans	Nuts, pecans
+cashews	Nuts, cashew nuts, raw
+peanuts	Peanuts, all types, raw
+pistachios	Nuts, pistachio nuts, raw
+pistachio	Nuts, pistachio nuts, raw
+nuts	Nuts, mixed nuts, dry roasted, with peanuts, without salt added
+hazelnuts	Nuts, hazelnuts or filberts
+pine nuts	Nuts, pine nuts, dried
+hemp seeds	Seeds, hemp seed, hulled
+chia seeds	Seeds, chia seeds, dried
+peanut butter	Peanut butter, smooth style, without salt
+tahini	Seeds, sesame butter, tahini, from roasted and toasted kernels (most common type)
+ketchup	Catsup
+mustard	Mustard, prepared, yellow
+dijon mustard	Mustard, prepared, yellow
+mayonnaise	Salad dressing, mayonnaise, regular
+mayo	Salad dressing, mayonnaise, regular
+soy sauce	Soy sauce made from soy and wheat (shoyu)
+worcestershire sauce	Sauce, worcestershire
+hot sauce	Sauce, ready-to-serve, pepper or hot
+vinegar	Vinegar, distilled
+apple cider vinegar	Vinegar, cider
+balsamic vinegar	Vinegar, balsamic
+red wine vinegar	Vinegar, red wine
+salsa	Sauce, salsa, ready-to-serve
+pesto	Sauce, pesto, ready-to-serve, refrigerated
+barbecue sauce	Sauce, barbecue
+bbq sauce	Sauce, barbecue
+chicken broth	Soup, chicken broth, ready-to-serve
+chicken stock	Soup, stock, chicken, home-prepared
+vegetable broth	Soup, vegetable broth, ready to serve
+vegetable stock	Soup, vegetable broth, ready to serve
+veggie stock	Soup, vegetable broth, ready to serve
+beef broth	Soup, beef broth or bouillon canned, ready-to-serve
+beef stock	Soup, stock, beef, home-prepared
+water	Beverages, water, tap, drinking
+white wine	Alcoholic beverage, wine, table, white
+red wine	Alcoholic beverage, wine, table, red
+beer	Alcoholic beverage, beer, regular, all
+coffee	Beverages, coffee, brewed, prepared with tap water
+bell peppers	Peppers, sweet, red, raw
+red peppers	Peppers, sweet, red, raw
+chilli powder	Spices, chili powder
+hot chilli powder	Spices, chili powder
+chili flakes	Spices, pepper, red or cayenne
+chilli flakes	Spices, pepper, red or cayenne
+cayenne pepper	Spices, pepper, red or cayenne
+worcester sauce	Sauce, worcestershire
+coriander leaves	Coriander (cilantro) leaves, raw
+fresh coriander	Coriander (cilantro) leaves, raw
+tinned tomatoes	Tomatoes, red, ripe, canned, packed in tomato juice
+plum tomatoes	Tomatoes, red, ripe, canned, packed in tomato juice

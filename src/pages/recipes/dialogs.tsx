@@ -16,6 +16,7 @@ import { ingredientLines, isHeader, transformIngredient } from '../../lib/recipe
 import { inPantry } from '../../lib/recipes/pantry';
 import { fmtNum } from '../../lib/units';
 import { RecipeImage } from './bits';
+import { CalcNutritionButton } from './NutritionCalc';
 import { useGroceryItems, useGroceryLists, usePantry, useRecipes } from './data';
 
 const mealOptions = MEALS.map((m) => ({ v: m, l: MEAL_LABELS[m] }));
@@ -60,6 +61,7 @@ export function LogRecipeModal({ recipe, onClose, initialServings = 1 }: { recip
         <div className="col">
           <div className="warn-box">This recipe has no nutrition per serving yet, so it can't be logged.</div>
           <div className="row wrap">
+            <CalcNutritionButton recipe={recipe} className="btn soft" />
             <EstimateNutritionButton recipe={recipe} />
             <Link className="btn sm" to={`/recipes/${recipe.id}/edit`} onClick={onClose}>Enter it manually</Link>
           </div>
