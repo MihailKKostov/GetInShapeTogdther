@@ -8,7 +8,7 @@ import { findTimers } from '../../lib/recipes/durations';
 import { headerText, isHeader, roundForDisplay, servingsNumber, transformIngredient, type UnitSystem } from '../../lib/recipes/ingredients';
 import { fmtNum } from '../../lib/units';
 import { RecipeImage } from './bits';
-import { CalcNutritionModal, nutritionSourceLabel } from './NutritionCalc';
+import { CalcNutritionModal, NutritionCoverage, nutritionSourceLabel } from './NutritionCalc';
 import { useTimers } from './timers';
 
 const FACTORS: { v: string; l: string }[] = [{ v: '0.5', l: '½×' }, { v: '1', l: '1×' }, { v: '2', l: '2×' }, { v: '3', l: '3×' }];
@@ -100,6 +100,9 @@ export function RecipeView({ r, header, children, scale, onApplyNutrition }: {
               <div><b style={{ color: 'var(--fat)' }}>{fmtNum(r.perServing.fat)} g</b><span>fat</span></div>
               {r.perServing.fiber != null && <div><b>{fmtNum(r.perServing.fiber)} g</b><span>fiber</span></div>}
             </div>
+            {onApplyNutrition && ingredients.length > 0 && (
+              <div style={{ marginTop: 8 }}><NutritionCoverage recipe={r} onFix={() => setCalcOpen(true)} /></div>
+            )}
             <div className="row wrap" style={{ gap: 4, marginTop: 6 }}>
               {ingredients.length > 0 && (
                 <button className="btn ghost sm" style={{ paddingLeft: 0 }} onClick={() => setCalcOpen(true)}>

@@ -12,6 +12,7 @@ import { resizeImage } from '../lib/images';
 import { guessAisle } from '../lib/recipes/aisles';
 import { combineIngredients, isHeader, parseIngredient } from '../lib/recipes/ingredients';
 import { addFoodEntry, background, createPost, uploadImage } from './api';
+import type { IngredientRef } from '../lib/recipes/nutritionCalc';
 import type {
   Food, FoodEntry, GroceryItem, Meal, Nutrients, PantryItem, PlannedMeal, Recipe, RecipeMenu, RecipePhoto,
   RecipeSnapshot,
@@ -23,6 +24,14 @@ export const groceryItemsCol = (uid: string) => collection(db, 'users', uid, 'gr
 export const mealPlanCol = (uid: string) => collection(db, 'users', uid, 'mealPlan');
 export const pantryCol = (uid: string) => collection(db, 'users', uid, 'pantry');
 export const menusCol = (uid: string) => collection(db, 'users', uid, 'menus');
+/** Your nutrition references for ingredients (products, barcodes, AI, labels), keyed by ingredient name. */
+export const ingredientRefsCol = (uid: string) => collection(db, 'users', uid, 'ingredientRefs');
+
+/** Remember a nutrition reference so future recipes with this ingredient use it automatically. */
+export function saveIngredientRef(uid: string, ref: IngredientRef) {
+  if (!ref.key) return;
+  background(setDoc(doc(ingredientRefsCol(uid), ref.key.replace(/\//g, ' ')), JSON.parse(JSON.stringify(ref))), 'the ingredient');
+}
 
 export const MEAL_LABELS: Record<Meal, string> = { breakfast: 'Breakfast', lunch: 'Lunch', dinner: 'Dinner', snacks: 'Snack' };
 

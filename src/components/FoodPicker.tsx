@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { query } from 'firebase/firestore';
 import { addFoodEntry, deleteCustomFood, foodsCol, recentsRef, saveCustomFood } from '../data/api';
 import { recipeFood, recipesCol } from '../data/recipes';
@@ -9,6 +9,7 @@ import { useDoc, useQuery } from '../hooks/useFirestore';
 import { useMe } from '../hooks/useSession';
 import { randomId } from '../lib/avatar';
 import { lookupBarcode, searchOpenFoodFacts } from '../lib/foodSearch';
+import { BarcodeScanner } from './BarcodeScanner';
 import { searchGeneric } from '../lib/genericFoods';
 import { NUTRIENT_LABELS, scaleNutrients } from '../lib/nutrition';
 import { fmtNum } from '../lib/units';
@@ -240,51 +241,13 @@ function QuickAdd({ date, meal, onDone }: { date: string; meal: Meal; onDone: ()
 }
 
 function ScanTab({ onPick }: { onPick: (f: Food) => void }) {
-  const video = useRef<HTMLVideoElement>(null);
-  const [status, setStatus] = useState('Starting camera…');
-  const [code, setCode] = useState('');
-  const [err, setErr] = useState<string | null>(null);
-  const lookup = async (c: string) => {
-    setStatus(`Looking up ${c}…`);
-    setErr(null);
-    const f = await lookupBarcode(c).catch(() => null);
-    if (f) onPick(f);
-    else { setErr(`No product found for ${c}`); setStatus('Point the camera at a barcode'); }
-  };
-  useEffect(() => {
-    let stream: MediaStream | null = null;
-    let stop = false;
-    (async () => {
-      try {
-        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
-        if (!video.current) return;
-        video.current.srcObject = stream;
-        await video.current.play();
-        setStatus('Point the camera at a barcode');
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const det = new (window as any).BarcodeDetector({ formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e'] });
-        while (!stop) {
-          const r = await det.detect(video.current).catch(() => []);
-          if (r.length) { stop = true; lookup(r[0].rawValue); break; }
-          await new Promise((res) => setTimeout(res, 250));
-        }
-      } catch {
-        setStatus('Camera unavailable');
-      }
-    })();
-    return () => { stop = true; stream?.getTracks().forEach((t) => t.stop()); };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
   return (
-    <div className="col">
-      <video ref={video} playsInline muted style={{ width: '100%', borderRadius: 12, background: '#000', aspectRatio: '4/3', objectFit: 'cover' }} />
-      <div className="small row muted"><Spinner /> {status}</div>
-      <ErrorLine>{err}</ErrorLine>
-      <div className="row">
-        <input placeholder="Or type the barcode" inputMode="numeric" value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} />
-        <button className="btn" onClick={() => code && lookup(code)}>Look up</button>
-      </div>
-    </div>
+    <BarcodeScanner onCode={async (c) => {
+      const f = await lookupBarcode(c).catch(() => null);
+      if (!f) return `No product found for ${c}`;
+      onPick(f);
+      return null;
+    }} />
   );
 }
 

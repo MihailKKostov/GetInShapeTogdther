@@ -10,7 +10,7 @@ import { estimateRecipeNutrition } from '../../lib/recipes/aiNutrition';
 import { parseNutritionText } from '../../lib/recipes/nutritionText';
 import { NUTRIENT_LABELS } from '../../lib/nutrition';
 import { RecipeImage, RecipesNav, Stars } from './bits';
-import { CalcNutritionModal } from './NutritionCalc';
+import { CalcNutritionModal, NutritionCoverage } from './NutritionCalc';
 import { useRecipe, useRecipes } from './data';
 
 export const DRAFT_KEY = 'wefit.recipe.draft';
@@ -200,6 +200,7 @@ function EditorForm({ id, initial }: { id: string | null; initial: Recipe | null
         <textarea rows={8} value={r.ingredients} onChange={(e) => set('ingredients', e.target.value)}
           placeholder={'One per line, e.g.\n2 cups flour\n1 tsp salt\n\nFor the sauce:\n1 can tomatoes'} />
         <p className="small muted" style={{ margin: '6px 0 0' }}>Lines ending with ":" become section headings.</p>
+        <div style={{ marginTop: 8 }}><NutritionCoverage recipe={r} onFix={() => setCalcOpen(true)} /></div>
       </Panel>
 
       <Panel title="Directions">

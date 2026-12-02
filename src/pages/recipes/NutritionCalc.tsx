@@ -4,13 +4,15 @@
 import { useEffect, useMemo, useState } from 'react';
 import { updateRecipe } from '../../data/recipes';
 import type { Nutrients, Recipe, RecipeSnapshot } from '../../data/types';
-import { ErrorLine, Meter, Modal, NumInput, Seg, Spinner, Toggle, useToast } from '../../components/ui';
+import { ErrorLine, Meter, Modal, NumInput, Seg, Spinner, useToast } from '../../components/ui';
 import { useMe } from '../../hooks/useSession';
-import { parseIngredient, roundForDisplay, servingsNumber, transformIngredient } from '../../lib/recipes/ingredients';
+import { roundForDisplay, servingsNumber, transformIngredient } from '../../lib/recipes/ingredients';
 import {
-  calculateRecipe, fmtG, toNutrients, type CalcOverride, type LineResult, type NutritionCalcSettings,
+  calculateRecipe, fmtG, missingReason, needsReference, toNutrients, type CalcOverride, type IngredientRef, type LineResult, type NutritionCalcSettings,
 } from '../../lib/recipes/nutritionCalc';
-import { matchText, USDA_CITATION, usdaUrl, type UsdaDatabase, type UsdaFood, type UsdaNutrients } from '../../lib/recipes/usda';
+import { foodUrl, sourceName, USDA_CITATION, type UsdaDatabase, type UsdaFood, type UsdaNutrients } from '../../lib/recipes/usda';
+import { useIngredientRefs } from './data';
+import { FindNutrition } from './FindNutrition';
 import { loadUsda } from '../../lib/recipes/usdaLoad';
 import { fmtNum } from '../../lib/units';
 
@@ -62,7 +64,11 @@ export function CalcNutritionModal({ recipe, editable, onApply, onClose }: {
   const recipeServings = servingsNumber(recipe.servings);
   const [servings, setServings] = useState<number | ''>(recipe.nutritionCalc?.servings ?? recipeServings ?? 1);
   const [overrides, setOverrides] = useState<CalcOverride[]>(recipe.nutritionCalc?.overrides ?? []);
-  const [adjusting, setAdjusting] = useState<string | null>(null);
+  const [fixing, setFixing] = useState<string | null>(null);
+  const { uid } = useMe();
+  const library = useIngredientRefs(uid);
+  // Your saved references apply to your own recipes; a friend's recipe carries its own (copied into its overrides).
+  const saved: IngredientRef[] = useMemo(() => (editable ? library.data : []), [editable, library.data]);
   const [view, setView] = useState<'serving' | 'total'>('serving');
 
   useEffect(() => {
@@ -73,8 +79,8 @@ export function CalcNutritionModal({ recipe, editable, onApply, onClose }: {
   }, [attempt]);
 
   const result = useMemo(
-    () => (db ? calculateRecipe(db, recipe.ingredients, Number(servings) || 1, overrides) : null),
-    [db, recipe.ingredients, servings, overrides],
+    () => (db ? calculateRecipe(db, recipe.ingredients, Number(servings) || 1, overrides, saved) : null),
+    [db, recipe.ingredients, servings, overrides, saved],
   );
 
   const setOverride = (o: CalcOverride | null, line: string) =>
@@ -84,7 +90,13 @@ export function CalcNutritionModal({ recipe, editable, onApply, onClose }: {
     if (!result || !onApply) return;
     // Keep only corrections for lines that are still in the recipe.
     const lines = new Set(result.lines.map((l) => l.line));
-    onApply(toNutrients(result.perServing), { servings: result.servings, overrides: overrides.filter((o) => lines.has(o.line)) });
+    const kept = overrides.filter((o) => lines.has(o.line));
+    // Copy references matched from your library into the recipe, so friends see the same numbers.
+    const fromLibrary = result.lines
+      .filter((l) => l.match?.kind === 'saved' && !kept.some((o) => o.line === l.line))
+      .map((l) => ({ line: l.line, ref: saved.find((r) => r.key === l.match!.food.ref?.key) ?? null }))
+      .filter((o) => o.ref);
+    onApply(toNutrients(result.perServing), { servings: result.servings, overrides: [...kept, ...fromLibrary] });
     onClose();
   };
 
@@ -118,12 +130,7 @@ export function CalcNutritionModal({ recipe, editable, onApply, onClose }: {
           <div className="small">
             Counted {result.counted} of {result.lines.length} ingredients{result.estimated > 0 ? `, ${result.estimated} with estimated amounts` : ''}.
           </div>
-          {result.skipped > 0 && (
-            <div className="warn-box">
-              {result.skipped} ingredient{result.skipped === 1 ? ' isn’t' : 's aren’t'} in the totals, so the real values are higher.
-              {editable ? ' Use Adjust below to enter a weight or choose a food.' : ''}
-            </div>
-          )}
+          <MissingRefs lines={result.lines} editable={editable} onFix={setFixing} />
 
           <CalorieShares lines={result.lines} div={view === 'serving' ? result.servings : 1} />
 
@@ -144,11 +151,9 @@ export function CalcNutritionModal({ recipe, editable, onApply, onClose }: {
           </div>
           <div className="list panel">
             {result.lines.map((l) => (
-              <BreakdownLine key={l.line} l={l} editable={editable} db={db!}
+              <BreakdownLine key={l.line} l={l} editable={editable}
                 div={view === 'serving' ? result.servings : 1} totalKcal={result.total.kcal ?? 0}
-                override={overrides.find((o) => o.line === l.line)}
-                open={adjusting === l.line} onToggle={() => setAdjusting(adjusting === l.line ? null : l.line)}
-                onChange={(o) => { setOverride(o, l.line); setAdjusting(null); }} />
+                changed={overrides.some((o) => o.line === l.line)} onFix={() => setFixing(l.line)} />
             ))}
           </div>
 
@@ -156,9 +161,12 @@ export function CalcNutritionModal({ recipe, editable, onApply, onClose }: {
             <summary className="small" style={{ cursor: 'pointer' }}>Sources and limits</summary>
             <div className="col small" style={{ gap: 6, marginTop: 8 }}>
               <div>{USDA_CITATION}</div>
+              {result.lines.some((l) => l.match?.food.ref && l.status !== 'skipped') && (
+                <div>Products: Open Food Facts contributors, <a href="https://world.openfoodfacts.org" target="_blank" rel="noreferrer noopener">openfoodfacts.org</a> (Open Database License). AI estimates and values you typed are labelled as such.</div>
+              )}
               <div className="col" style={{ gap: 2 }}>
-                {[...new Map(result.lines.filter((l) => l.status !== 'skipped' && l.match).map((l) => [l.match!.food.fdcId, l.match!.food])).values()]
-                  .map((f) => <FoodLink key={f.fdcId} f={f} />)}
+                {[...new Map(result.lines.filter((l) => l.status !== 'skipped' && l.match).map((l) => [l.match!.food.ref?.key ?? l.match!.food.fdcId, l.match!.food])).values()]
+                  .map((f) => <FoodLink key={f.ref?.key ?? f.fdcId} f={f} />)}
               </div>
               <ul className="muted" style={{ margin: 0, paddingLeft: 18 }}>
                 <li>Values are for the raw ingredients. Water lost in cooking, oil absorbed when frying and liquid poured off aren’t accounted for.</li>
@@ -169,6 +177,12 @@ export function CalcNutritionModal({ recipe, editable, onApply, onClose }: {
               </ul>
             </div>
           </details>
+
+          {fixing && db && (
+            <FindNutrition line={fixing} recipeName={recipe.name} servings={recipe.servings} db={db} saved={saved}
+              current={overrides.find((o) => o.line === fixing)}
+              onDone={(o) => setOverride(o, fixing)} onClose={() => setFixing(null)} />
+          )}
 
           {editable ? (
             <div className="row">
@@ -250,8 +264,35 @@ function CalorieShares({ lines, div }: { lines: LineResult[]; div: number }) {
 }
 
 function FoodLink({ f }: { f: UsdaFood }) {
+  const url = foodUrl(f);
+  const label = f.ref ? sourceName(f) : `USDA #${f.fdcId}`;
   return (
-    <span>{f.description} <a href={usdaUrl(f.fdcId)} target="_blank" rel="noreferrer noopener">USDA #{f.fdcId} ↗</a></span>
+    <span>{f.description} {url ? <a href={url} target="_blank" rel="noreferrer noopener">{label} ↗</a> : <span className="muted">({label})</span>}</span>
+  );
+}
+
+/** Ingredients that aren't counted or are only a best guess, with why, and Fix. */
+function MissingRefs({ lines, editable, onFix }: { lines: LineResult[]; editable: boolean; onFix: (line: string) => void }) {
+  const missing = lines.filter(needsReference);
+  if (!missing.length) return null;
+  const guesses = missing.some((l) => l.status !== 'skipped');
+  return (
+    <div className="warn-box col" style={{ gap: 8 }}>
+      <b>{missing.length} ingredient{missing.length === 1 ? ' needs' : 's need'} a nutrition reference</b>
+      <div className="small">
+        {editable ? 'Search a product database, scan the barcode, ask AI or type in the label. ' : ''}
+        Until then {missing.length === 1 ? 'it adds' : 'they add'} nothing to the totals{guesses ? ' (best guesses are counted but may be wrong)' : ''}.
+      </div>
+      {missing.map((l) => (
+        <div key={l.line} className="row" style={{ gap: 8 }}>
+          <div className="grow" style={{ minWidth: 0 }}>
+            <div className="small"><b style={{ fontWeight: 600 }}>{l.line}</b></div>
+            <div className="small muted">{missingReason(l)}</div>
+          </div>
+          {editable && <button type="button" className="btn sm primary" onClick={() => onFix(l.line)}>Fix</button>}
+        </div>
+      ))}
+    </div>
   );
 }
 
@@ -259,9 +300,8 @@ const STATUS: Record<LineResult['status'], [string, string]> = {
   counted: ['Counted', 'ok'], estimated: ['Estimate', 'warn'], skipped: ['Not counted', 'bad'],
 };
 
-function BreakdownLine({ l, editable, db, override, open, onToggle, onChange, div, totalKcal }: {
-  l: LineResult; editable: boolean; db: UsdaDatabase; override?: CalcOverride;
-  open: boolean; onToggle: () => void; onChange: (o: CalcOverride | null) => void;
+function BreakdownLine({ l, editable, changed, onFix, div, totalKcal }: {
+  l: LineResult; editable: boolean; changed: boolean; onFix: () => void;
   /** Divide the ingredient's amounts by this (the servings for per-serving view, 1 for the whole recipe). */
   div: number; totalKcal: number;
 }) {
@@ -279,7 +319,7 @@ function BreakdownLine({ l, editable, db, override, open, onToggle, onChange, di
       {l.match && (
         <div className="small" style={{ marginTop: 4 }}>
           <FoodLink f={l.match.food} />
-          <div className="faint">{l.match.kind === 'curated' ? 'Matched by WeFit’s ingredient list' : l.match.kind === 'guess' ? 'Closest USDA food by name' : 'Chosen by you'}</div>
+          <div className="faint">{l.match.kind === 'curated' ? 'Matched by WeFit’s ingredient list' : l.match.kind === 'guess' ? 'Closest USDA food by name' : l.match.kind === 'saved' ? 'Your saved ingredient' : 'Chosen by you'}</div>
         </div>
       )}
       {l.gramsHow && (div !== 1 && l.grams != null ? (
@@ -297,50 +337,48 @@ function BreakdownLine({ l, editable, db, override, open, onToggle, onChange, di
           {l.match?.food.per100g.kcal != null && l.grams != null && (
             <div className="small faint">
               {roundForDisplay(l.match.food.per100g.kcal)} kcal per 100 g × {fmtG(l.grams)} g ÷ 100{div !== 1 ? ` ÷ ${roundForDisplay(div)} servings` : ''} = {fmtNum((n.kcal ?? 0) / div)} kcal.
-              The other nutrients are scaled the same way from USDA’s values per 100 g.
+              The other nutrients are scaled the same way from {l.match.food.ref ? 'its' : 'USDA’s'} values per 100 g.
             </div>
           )}
           {MISSING_KEYS.some(([k]) => l.match!.food.per100g[k] == null) && (
-            <div className="small faint">Not reported by USDA for this food: {MISSING_KEYS.filter(([k]) => l.match!.food.per100g[k] == null).map(([, t]) => t).join(', ')}.</div>
+            <div className="small faint">Not reported{l.match!.food.ref ? '' : ' by USDA'} for this food: {MISSING_KEYS.filter(([k]) => l.match!.food.per100g[k] == null).map(([, t]) => t).join(', ')}.</div>
           )}
         </div>
       )}
       {l.note && <div className={`small ${cls}`} style={{ marginTop: 4 }}>{l.note}</div>}
       {editable && (
-        <button type="button" className="btn ghost sm" style={{ paddingLeft: 0, marginTop: 2 }} onClick={onToggle} aria-expanded={open}>
-          {open ? 'Close' : override ? 'Adjust (changed)' : 'Adjust'}
+        <button type="button" className="btn ghost sm" style={{ paddingLeft: 0, marginTop: 2 }} onClick={onFix}>
+          {needsReference(l) ? 'Fix' : changed ? 'Change (changed)' : 'Change'}
         </button>
       )}
-      {open && <AdjustLine l={l} db={db} override={override} onChange={onChange} />}
     </div>
   );
 }
 
-function AdjustLine({ l, db, override, onChange }: { l: LineResult; db: UsdaDatabase; override?: CalcOverride; onChange: (o: CalcOverride | null) => void }) {
-  const [q, setQ] = useState(() => matchText(parseIngredient(l.line).rest || l.line));
-  const [food, setFood] = useState<UsdaFood | null>(override?.fdcId != null ? db.food(override.fdcId) ?? null : null);
-  const [grams, setGrams] = useState<number | ''>(override?.grams ?? '');
-  const [excluded, setExcluded] = useState(!!override?.excluded);
-  const results = useMemo(() => (q.trim().length >= 2 ? db.search(q, 8) : []), [db, q]);
+/**
+ * One line telling how many ingredients have a nutrition reference, with Fix for the rest. Shown under
+ * the ingredients in the editor (new, imported, edited recipes) and on your own recipe's page.
+ */
+export function NutritionCoverage({ recipe, onFix }: { recipe: RecipeSnapshot; onFix: () => void }) {
+  const { uid } = useMe();
+  const library = useIngredientRefs(uid);
+  const [db, setDb] = useState<UsdaDatabase | null>(null);
+  useEffect(() => {
+    let live = true;
+    if (recipe.ingredients.trim()) loadUsda().then((d) => live && setDb(d), () => undefined);
+    return () => { live = false; };
+  }, [recipe.ingredients]);
+  const res = useMemo(
+    () => (db ? calculateRecipe(db, recipe.ingredients, 1, recipe.nutritionCalc?.overrides ?? [], library.data) : null),
+    [db, recipe.ingredients, recipe.nutritionCalc, library.data],
+  );
+  if (!res || res.lines.length === 0) return null;
+  const missing = res.lines.filter(needsReference).length;
+  if (!missing) return <div className="small ok">✓ All {res.lines.length} ingredients have a nutrition reference</div>;
   return (
-    <div className="col" style={{ gap: 8, marginTop: 6, padding: 10, borderRadius: 8, background: 'var(--soft)' }}>
-      <div className="small">Food: <b>{food?.description ?? `${l.match?.food.description ?? 'none'} (automatic)`}</b></div>
-      <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search USDA foods" aria-label="Search USDA foods" />
-      <div className="list">
-        {results.map((f) => (
-          <button key={f.fdcId} type="button" className="li small" style={{ padding: '6px 8px', fontWeight: food?.fdcId === f.fdcId ? 600 : 400, color: food?.fdcId === f.fdcId ? 'var(--primary)' : undefined }}
-            onClick={() => setFood(f)}>{f.description}</button>
-        ))}
-        {q.trim().length >= 2 && results.length === 0 && <div className="small muted" style={{ padding: 6 }}>No USDA foods match “{q}”.</div>}
-      </div>
-      <label className="f"><span>Weight in grams (blank = from the recipe)</span><NumInput value={grams} onChange={setGrams} unit="g" /></label>
-      <Toggle on={excluded} onChange={setExcluded} label={<span className="small">Leave this ingredient out</span>} />
-      <div className="row" style={{ gap: 6 }}>
-        {override && <button type="button" className="btn sm" onClick={() => onChange(null)}>Reset</button>}
-        <span className="grow" />
-        <button type="button" className="btn sm primary"
-          onClick={() => onChange({ line: l.line, fdcId: food?.fdcId ?? null, grams: grams === '' || grams <= 0 ? null : grams, excluded })}>Done</button>
-      </div>
+    <div className="row small" style={{ gap: 8, flexWrap: 'wrap' }}>
+      <span className="bad grow">{res.lines.length - missing} of {res.lines.length} ingredients have a nutrition reference · {missing} missing</span>
+      <button type="button" className="btn sm" onClick={onFix}>Fix {missing === 1 ? 'it' : `${missing}`}</button>
     </div>
   );
 }

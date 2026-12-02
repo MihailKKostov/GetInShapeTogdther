@@ -177,9 +177,9 @@ describe('shared vs private data', () => {
 });
 
 describe('recipes, grocery, meal plan, pantry, menus', () => {
-  test('grocery lists, meal plan, pantry and menus are owner-only', async () => {
+  test('grocery lists, meal plan, pantry, menus and saved ingredient references are owner-only', async () => {
     await seedUsers();
-    for (const col of ['groceryLists', 'groceryItems', 'mealPlan', 'pantry', 'menus']) {
+    for (const col of ['groceryLists', 'groceryItems', 'mealPlan', 'pantry', 'menus', 'ingredientRefs']) {
       await assertSucceeds(setDoc(doc(db('alice'), `users/alice/${col}/x1`), { name: 'mine' }));
       await assertSucceeds(getDoc(doc(db('alice'), `users/alice/${col}/x1`)));
       await assertFails(getDoc(doc(db('bob'), `users/alice/${col}/x1`)));
