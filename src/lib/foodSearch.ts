@@ -2,7 +2,7 @@ import type { Food, Nutrients } from '../data/types';
 
 // Open Food Facts — free, open database of packaged foods. No API key needed.
 const OFF = 'https://world.openfoodfacts.org';
-const FIELDS = 'code,product_name,brands,nutriments,serving_size,serving_quantity';
+const FIELDS = 'code,product_name,brands,nutriments,serving_size,serving_quantity,product_quantity';
 
 interface OffProduct {
   code?: string;
@@ -10,6 +10,7 @@ interface OffProduct {
   brands?: string;
   serving_size?: string;
   serving_quantity?: number | string;
+  product_quantity?: number | string;
   nutriments?: Record<string, number | string | undefined>;
 }
 
@@ -47,7 +48,39 @@ function toFood(p: OffProduct): Food | null {
     per100,
     servingG: sq && sq > 0 ? sq : undefined,
     servingLabel: p.serving_size || undefined,
+    packageG: (() => { const q = num(p.product_quantity); return q && q > 0 ? q : undefined; })(),
   };
+}
+
+/** A product from a search; its nutrition is fetched by barcode when chosen (search results often omit it). */
+export interface ProductHit { code: string; name: string; brand?: string; packageG?: number }
+
+/**
+ * Product search for recipe ingredients: Open Food Facts' search service, falling back to the classic
+ * API when it's unavailable.
+ */
+export async function searchProducts(q: string, signal?: AbortSignal): Promise<ProductHit[]> {
+  const toHit = (p: { code?: string; product_name?: string; brands?: string | string[]; product_quantity?: number | string }): ProductHit | null => {
+    if (!p.code || !p.product_name?.trim()) return null;
+    const brand = Array.isArray(p.brands) ? p.brands.map((b) => b.replace(/^[a-z]{2}:/, '')).find(Boolean) : p.brands?.split(',')[0]?.trim();
+    const qty = num(p.product_quantity);
+    return { code: p.code, name: p.product_name.trim(), brand: brand || undefined, packageG: qty && qty > 0 ? qty : undefined };
+  };
+  try {
+    const res = await fetch(`https://search.openfoodfacts.org/search?q=${encodeURIComponent(q)}&page_size=25&fields=code,product_name,brands,product_quantity`, { signal });
+    if (res.ok) {
+      const data = (await res.json()) as { hits?: Parameters<typeof toHit>[0][] };
+      const hits = (data.hits ?? []).map(toHit).filter((h): h is ProductHit => h !== null);
+      if (hits.length) return hits;
+    }
+  } catch (e) {
+    if ((e as Error)?.name === 'AbortError') throw e;
+  }
+  const url = `${OFF}/cgi/search.pl?search_terms=${encodeURIComponent(q)}&search_simple=1&action=process&json=1&page_size=25&fields=code,product_name,brands,product_quantity`;
+  const res = await fetch(url, { signal });
+  if (!res.ok) throw new Error(`Food database returned ${res.status}`);
+  const data = (await res.json()) as { products?: Parameters<typeof toHit>[0][] };
+  return (data.products ?? []).map(toHit).filter((h): h is ProductHit => h !== null);
 }
 
 export async function searchOpenFoodFacts(q: string, signal?: AbortSignal): Promise<Food[]> {

@@ -90,10 +90,11 @@ service cloud.firestore {
         allow write: if isMe(uid);
       }
 
-      // RecipeMan data: recipes, grocery lists, meal plan, pantry and menus belong to the owner.
+      // RecipeMan data: recipes, grocery lists, meal plan, pantry, menus and your saved ingredient
+      // nutrition references belong to the owner.
       match /{collection}/{docId} {
         allow read, write: if isMe(uid)
-          && collection in ['recipes', 'groceryLists', 'groceryItems', 'mealPlan', 'pantry', 'menus'];
+          && collection in ['recipes', 'groceryLists', 'groceryItems', 'mealPlan', 'pantry', 'menus', 'ingredientRefs'];
       }
 
       // Friends can browse the recipe book (read only) unless it's switched off; on by default.

@@ -28,9 +28,27 @@ export interface UsdaFood {
   category: string;
   per100g: UsdaNutrients;
   portions: Record<string, Portion>;
+  /** Set for your own references (product, barcode, AI, typed label); absent for USDA foods. */
+  ref?: { key: string; source: RefSource; brand?: string; barcode?: string; url?: string };
 }
 
-export type MatchKind = 'curated' | 'guess' | 'user';
+export type RefSource = 'off' | 'scan' | 'ai' | 'manual';
+
+/** Who a food's values come from, as shown in explanations. */
+export function sourceName(f: UsdaFood): string {
+  switch (f.ref?.source) {
+    case undefined: return 'USDA';
+    case 'off': return 'Open Food Facts';
+    case 'scan': return `Open Food Facts (barcode ${f.ref.barcode ?? ''})`;
+    case 'ai': return 'AI estimate';
+    default: return 'entered by you';
+  }
+}
+
+/** Link for a food: its USDA page, or the product page for Open Food Facts references. */
+export const foodUrl = (f: UsdaFood): string | null => (f.ref ? f.ref.url || null : usdaUrl(f.fdcId));
+
+export type MatchKind = 'curated' | 'guess' | 'user' | 'saved';
 export interface FoodMatch { food: UsdaFood; kind: MatchKind }
 
 export const usdaUrl = (fdcId: number) => `https://fdc.nal.usda.gov/food-details/${fdcId}/nutrients`;

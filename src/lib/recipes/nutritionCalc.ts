@@ -6,13 +6,70 @@
 // USDA's per-100 g values. Lines that can't be weighed are listed as not counted, never guessed.
 import type { Nutrients } from '../../data/types';
 import { ingredientLines, isHeader, parseIngredient, trimDecimal, type ParsedIngredient } from './ingredients.ts';
-import { addNutrients, matchText, scaleNutrients, type FoodMatch, type UsdaDatabase, type UsdaFood, type UsdaNutrients } from './usda.ts';
+import {
+  addNutrients, matchText, normalize, scaleNutrients, sourceName, type FoodMatch, type RefSource, type UsdaDatabase, type UsdaFood, type UsdaNutrients,
+} from './usda.ts';
 
 /** counted: weight from the recipe or a USDA measure. estimated: involved an assumption. skipped: not in the totals. */
 export type LineStatus = 'counted' | 'estimated' | 'skipped';
 
-/** A correction for one ingredient line, stored with the recipe. */
-export interface CalcOverride { line: string; fdcId?: number | null; grams?: number | null; excluded?: boolean }
+/**
+ * Your nutrition reference for an ingredient no database covers well: an Open Food Facts product, a
+ * scanned barcode, an AI estimate or a typed label. Values per 100 g, plus the weight of one piece,
+ * package and serving. Saved under the ingredient's normalized name so future recipes use it too.
+ */
+export interface IngredientRef {
+  key: string;
+  name: string;
+  per100g: UsdaNutrients;
+  unitG?: number | null;
+  packageG?: number | null;
+  servingG?: number | null;
+  source: RefSource;
+  brand?: string;
+  barcode?: string;
+  url?: string;
+}
+
+/** A correction for one ingredient line, stored with the recipe (the reference is copied in, so shared recipes keep it). */
+export interface CalcOverride { line: string; fdcId?: number | null; grams?: number | null; excluded?: boolean; ref?: IngredientRef | null }
+
+export function refToFood(r: IngredientRef): UsdaFood {
+  const portions: UsdaFood['portions'] = {};
+  if (r.unitG) portions.each = { unit: 'each', grams: r.unitG, label: `1 piece = ${fmtG(r.unitG)} g` };
+  if (r.packageG) portions.package = { unit: 'package', grams: r.packageG, label: `1 package = ${fmtG(r.packageG)} g` };
+  if (r.servingG) portions.serving = { unit: 'serving', grams: r.servingG, label: `1 serving = ${fmtG(r.servingG)} g` };
+  return {
+    fdcId: 0, description: [r.name, r.brand].filter(Boolean).join(' · '), category: 'Saved', per100g: r.per100g, portions,
+    ref: { key: r.key, source: r.source, brand: r.brand, barcode: r.barcode, url: r.url },
+  };
+}
+
+/** The key an ingredient line's reference is saved under: "0.25x pack Mushrooms" → "mushroom". */
+export function refKeyFor(line: string): string {
+  // Packaging and measure words aren't part of the name: "1 pack mushrooms" and "200 g mushrooms" share it.
+  return matchText(parseIngredient(line).rest || line).split(' ').filter((w) => !KEY_NOISE.has(w)).join(' ');
+}
+const KEY_NOISE = new Set(['pack', 'packet', 'bag', 'box', 'punnet', 'tub', 'carton', 'jar', 'bottle', 'pouch', 'can', 'tin',
+  'clove', 'slice', 'stick', 'sprig', 'stalk', 'leaf', 'head', 'piece', 'handful', 'bunch']);
+
+/** A saved reference whose name appears in the ingredient (longest name first). */
+function savedMatch(saved: IngredientRef[], name: string): IngredientRef | null {
+  const text = ` ${matchText(name)} `;
+  return [...saved].filter((r) => r.key).sort((a, b) => b.key.length - a.key.length)
+    .find((r) => text.includes(` ${normalize(r.key)} `)) ?? null;
+}
+
+/** Ingredients that aren't counted, or are only a best guess. */
+export function needsReference(l: LineResult): boolean {
+  return (l.status === 'skipped' && l.note !== 'Left out by you') || l.match?.kind === 'guess';
+}
+
+export function missingReason(l: LineResult): string {
+  if (!l.match) return 'Not found in USDA or your saved ingredients';
+  if (l.match.kind === 'guess' && l.status !== 'skipped') return `Best guess: ${l.match.food.description}`;
+  return l.note.split('. ')[0].replace(/\.$/, '');
+}
 
 /** What's saved on a recipe so the breakdown can be reopened exactly as it was applied. */
 export interface NutritionCalcSettings { servings: number; overrides: CalcOverride[] }
@@ -121,15 +178,15 @@ function weigh(p: ParsedIngredient, food: UsdaFood, line: string): Weight | null
     const own = food.portions[unit === 'fl oz' ? 'floz' : unit];
     if (own) {
       const g = q * own.grams;
-      return { grams: g, how: `${qText} ${unit} × ${fmtG(own.grams)} g (USDA: ${own.label}) = ${fmtG(g)} g`, estimated: false };
+      return { grams: g, how: `${qText} ${unit} × ${fmtG(own.grams)} g (${sourceName(food)}: ${own.label}) = ${fmtG(g)} g`, estimated: false };
     }
     const vol = gramsPerTsp(food);
     if (vol) {
       const g = tsps * vol.perTsp;
-      return { grams: g, how: `${qText} ${unit}, scaled from USDA's “${vol.portion.label}” = ${fmtG(g)} g`, estimated: false };
+      return { grams: g, how: `${qText} ${unit}, scaled from ${sourceName(food)}'s “${vol.portion.label}” = ${fmtG(g)} g`, estimated: false };
     }
     const g = tsps * ML_PER_TSP;
-    return { grams: g, how: `${qText} ${unit} ≈ ${fmtG(g)} ml, assuming 1 g per ml (USDA has no volume measure for this food) = ${fmtG(g)} g`, estimated: true };
+    return { grams: g, how: `${qText} ${unit} ≈ ${fmtG(g)} ml, assuming 1 g per ml (${sourceName(food)} has no volume measure for this food) = ${fmtG(g)} g`, estimated: true };
   }
 
   // 4. Pinch / dash: fractions of a teaspoon.
@@ -137,7 +194,7 @@ function weigh(p: ParsedIngredient, food: UsdaFood, line: string): Weight | null
     const own = food.portions[unit];
     if (own) {
       const g = q * own.grams;
-      return { grams: g, how: `${qText} ${unit} × ${fmtG(own.grams)} g (USDA: ${own.label}) = ${fmtG(g)} g`, estimated: false };
+      return { grams: g, how: `${qText} ${unit} × ${fmtG(own.grams)} g (${sourceName(food)}: ${own.label}) = ${fmtG(g)} g`, estimated: false };
     }
     const vol = gramsPerTsp(food);
     if (vol) {
@@ -147,16 +204,22 @@ function weigh(p: ParsedIngredient, food: UsdaFood, line: string): Weight | null
   }
 
   // 5. Countable things: cloves, slices… (also after the name: "3 garlic cloves"), or whole items ("2 eggs").
+  const container = ['package', 'jar', 'bottle'].includes(unit ?? '') ? unit : containerWord(p.rest);
+  if (container && food.portions.package) {
+    const own = food.portions.package;
+    const g = q * own.grams;
+    return { grams: g, how: `${qText} ${container} × ${fmtG(own.grams)} g (${sourceName(food)}: ${own.label}) = ${fmtG(g)} g`, estimated: false };
+  }
   const measure = unit ?? measureWord(p.rest);
   if (measure) {
     const key = measure === 'tin' ? 'can' : measure;
-    const own = food.portions[key];
+    const own = food.portions[key] ?? (key === 'can' ? food.portions.package : undefined);
     if (!own) return null;
     const g = q * own.grams;
-    const vague = key === 'can';
+    const vague = key === 'can' && !food.ref;
     return {
       grams: g,
-      how: `${qText} ${measure} × ${fmtG(own.grams)} g (USDA: ${own.label}) = ${fmtG(g)} g${vague ? '. Can sizes vary; enter grams if yours is different.' : ''}`,
+      how: `${qText} ${measure} × ${fmtG(own.grams)} g (${sourceName(food)}: ${own.label}) = ${fmtG(g)} g${vague ? '. Can sizes vary; enter grams if yours is different.' : ''}`,
       estimated: vague,
     };
   }
@@ -171,7 +234,7 @@ function weigh(p: ParsedIngredient, food: UsdaFood, line: string): Weight | null
   const assumed = (stated == null || pick.unit !== stated) && pick.unit !== 'each';
   return {
     grams: g,
-    how: `${qText} × ${fmtG(pick.grams)} g (USDA: ${pick.label})${assumed ? `, size not stated so ${pick.unit} assumed` : ''} = ${fmtG(g)} g`,
+    how: `${qText} × ${fmtG(pick.grams)} g (${sourceName(food)}: ${pick.label})${assumed ? `, size not stated so ${pick.unit} assumed` : ''} = ${fmtG(g)} g`,
     estimated: assumed,
   };
 }
@@ -183,13 +246,16 @@ function skipReason(p: ParsedIngredient): string {
   return `Couldn’t work out the weight of “${p.unit ?? 'one'}” for this food. Adjust it to enter grams.`;
 }
 
-export function calculateLine(db: UsdaDatabase, line: string, o?: CalcOverride): LineResult {
+export function calculateLine(db: UsdaDatabase, line: string, o?: CalcOverride, saved: IngredientRef[] = []): LineResult {
   const parsed = parseIngredient(line);
-  const chosen = o?.fdcId != null ? db.food(o.fdcId) : undefined;
-  const auto = chosen ? { food: chosen, kind: 'user' as const } : db.match(parsed.rest || line);
+  const chosen = o?.ref ? refToFood(o.ref) : o?.fdcId != null ? db.food(o.fdcId) : undefined;
+  const mine = chosen ? null : savedMatch(saved, parsed.rest || line);
+  const auto: FoodMatch | null = chosen ? { food: chosen, kind: 'user' }
+    : mine ? { food: refToFood(mine), kind: 'saved' }
+    : db.match(parsed.rest || line);
   const base = { line, grams: null, gramsHow: '', nutrients: null };
   if (o?.excluded) return { ...base, match: auto, status: 'skipped', note: 'Left out by you' };
-  if (!auto) return { ...base, match: null, status: 'skipped', note: 'No matching food in the USDA data. Adjust it to choose one.' };
+  if (!auto) return { ...base, match: null, status: 'skipped', note: 'No nutrition reference found. Fix it by searching products, scanning a barcode, an AI estimate or entering the label.' };
 
   let match: FoodMatch = auto;
   let w: Weight | null = o?.grams != null && o.grams > 0 ? { grams: o.grams, how: `${fmtG(o.grams)} g (entered by you)`, estimated: false } : weigh(parsed, auto.food, line);
@@ -211,9 +277,9 @@ export function calculateLine(db: UsdaDatabase, line: string, o?: CalcOverride):
   return { line, match, grams: w.grams, gramsHow: w.how, nutrients: scaleNutrients(match.food.per100g, w.grams / 100), status, note };
 }
 
-export function calculateRecipe(db: UsdaDatabase, ingredients: string, servings: number, overrides: CalcOverride[] = []): CalcResult {
+export function calculateRecipe(db: UsdaDatabase, ingredients: string, servings: number, overrides: CalcOverride[] = [], saved: IngredientRef[] = []): CalcResult {
   const byLine = new Map(overrides.map((o) => [o.line, o]));
-  const lines = ingredientLines(ingredients).filter((l) => !isHeader(l)).map((l) => calculateLine(db, l, byLine.get(l)));
+  const lines = ingredientLines(ingredients).filter((l) => !isHeader(l)).map((l) => calculateLine(db, l, byLine.get(l), saved));
   const total = lines.reduce<UsdaNutrients>((t, l) => (l.nutrients ? addNutrients(t, l.nutrients) : t), { kcal: 0, protein: 0, carbs: 0, fat: 0 });
   const s = servings > 0 ? servings : 1;
   return {

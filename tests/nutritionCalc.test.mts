@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { parseUsda } from '../src/lib/recipes/usda.ts';
-import { calculateLine, calculateRecipe, toNutrients } from '../src/lib/recipes/nutritionCalc.ts';
+import { calculateLine, calculateRecipe, missingReason, needsReference, refKeyFor, toNutrients, type IngredientRef } from '../src/lib/recipes/nutritionCalc.ts';
 
 const dir = new URL('../public/nutrition/', import.meta.url);
 const db = parseUsda(readFileSync(new URL('foods.tsv', dir), 'utf8'), readFileSync(new URL('aliases.tsv', dir), 'utf8'));
@@ -84,4 +84,38 @@ test('totals, servings and the diary format', () => {
 test('search requires every word', () => {
   assert.equal(db.search('lentils', 5)[0].description, 'Lentils, raw');
   assert.deepEqual(db.search('picantina'), []);
+});
+
+test('saved references: found automatically, packages countable, sources named', () => {
+  const picantina: IngredientRef = { key: 'picantina', name: 'Picantina', per100g: { kcal: 250, protein: 8, carbs: 40, fat: 5, sodiumMg: 18000 }, source: 'off', brand: 'Picantina', url: 'https://world.openfoodfacts.org/product/1' };
+  const mushrooms: IngredientRef = { key: 'mushroom', name: 'Mushrooms, sliced', per100g: { kcal: 22 }, packageG: 250, source: 'scan', barcode: '123' };
+  const saved = [picantina, mushrooms];
+
+  const missing = calculateLine(db, '1 tsp Picantina');
+  assert.equal(missing.match, null);
+  assert.ok(needsReference(missing));
+  assert.equal(missingReason(missing), 'Not found in USDA or your saved ingredients');
+
+  const p = calculateLine(db, '1 tsp Picantina', undefined, saved);
+  assert.equal(p.match?.kind, 'saved');
+  assert.equal(p.status, 'estimated'); // no volume measure → 1 g/ml assumed
+  assert.match(p.gramsHow, /Open Food Facts has no volume measure/);
+  assert.ok(!needsReference(p));
+
+  const m = calculateLine(db, '0.25x pack Mushrooms', undefined, saved);
+  near(m.grams, 62.5);
+  assert.equal(m.status, 'counted');
+  assert.match(m.gramsHow, /Open Food Facts \(barcode 123\): 1 package = 250 g/);
+  assert.ok(needsReference(calculateLine(db, '0.25x pack Mushrooms'))); // without it: pack size unknown
+
+  assert.equal(calculateLine(db, '200 g mushrooms', undefined, saved).match?.kind, 'saved');
+  // A reference copied into the recipe (as shared recipes carry it) works without the library.
+  const inline = calculateLine(db, '2 tsp spice mix', { line: '2 tsp spice mix', ref: picantina });
+  assert.equal(inline.match?.kind, 'user');
+  assert.equal(refKeyFor('0.25x pack Mushrooms'), 'mushroom');
+  assert.equal(refKeyFor('3 garlic cloves'), 'garlic');
+  assert.equal(refKeyFor('1 tsp Picantina'), 'picantina');
+
+  const r = calculateRecipe(db, '2 cups all-purpose flour\n1 tsp Picantina\n2 tbsp zorblax powder', 2, [], saved);
+  assert.deepEqual(r.lines.filter(needsReference).map((l) => l.line), ['2 tbsp zorblax powder']);
 });

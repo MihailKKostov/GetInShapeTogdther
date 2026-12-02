@@ -137,6 +137,8 @@ export interface Food {
   per100: Nutrients;
   servingG?: number;
   servingLabel?: string;
+  /** Net weight of one package, when known (Open Food Facts). */
+  packageG?: number;
   /** Only known per serving (e.g. imported recipes): per100 then holds one serving and servingG is 100. */
   perServing?: boolean;
   recipeUrl?: string;
