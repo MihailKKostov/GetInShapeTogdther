@@ -4,7 +4,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { updateRecipe } from '../../data/recipes';
 import type { Nutrients, Recipe, RecipeSnapshot } from '../../data/types';
-import { ErrorLine, Modal, NumInput, Spinner, Toggle, useToast } from '../../components/ui';
+import { ErrorLine, Meter, Modal, NumInput, Seg, Spinner, Toggle, useToast } from '../../components/ui';
 import { useMe } from '../../hooks/useSession';
 import { parseIngredient, roundForDisplay, servingsNumber } from '../../lib/recipes/ingredients';
 import {
@@ -63,6 +63,7 @@ export function CalcNutritionModal({ recipe, editable, onApply, onClose }: {
   const [servings, setServings] = useState<number | ''>(recipe.nutritionCalc?.servings ?? recipeServings ?? 1);
   const [overrides, setOverrides] = useState<CalcOverride[]>(recipe.nutritionCalc?.overrides ?? []);
   const [adjusting, setAdjusting] = useState<string | null>(null);
+  const [view, setView] = useState<'serving' | 'total'>('serving');
 
   useEffect(() => {
     let live = true;
@@ -108,18 +109,10 @@ export function CalcNutritionModal({ recipe, editable, onApply, onClose }: {
             <div className="small muted" style={{ marginTop: -8 }}>The recipe doesn’t say how many servings it makes; set it here.</div>
           )}
 
-          <div>
-            <div className="small muted" style={{ marginBottom: 4 }}>Per serving</div>
-            <div className="summary-nums">
-              <div><b>{fmtNum(result.perServing.kcal ?? 0)}</b><span>kcal</span></div>
-              <div><b style={{ color: 'var(--protein)' }}>{g1(result.perServing.protein)} g</b><span>protein</span></div>
-              <div><b style={{ color: 'var(--carbs)' }}>{g1(result.perServing.carbs)} g</b><span>carbs</span></div>
-              <div><b style={{ color: 'var(--fat)' }}>{g1(result.perServing.fat)} g</b><span>fat</span></div>
-              <div><b>{g1(result.perServing.fiber)} g</b><span>fiber</span></div>
-            </div>
-            <div className="small muted" style={{ marginTop: 4 }}>
-              Sugar {g1(result.perServing.sugar)} g · saturated fat {g1(result.perServing.satFat)} g · sodium {result.perServing.sodiumMg == null ? '–' : Math.round(result.perServing.sodiumMg)} mg
-            </div>
+          <div className="col" style={{ gap: 8 }}>
+            <Seg<'serving' | 'total'> block value={view} onChange={setView}
+              options={[{ v: 'serving', l: 'Per serving' }, { v: 'total', l: 'Whole recipe' }]} />
+            <NutrientGrid n={view === 'serving' ? result.perServing : result.total} big />
           </div>
 
           <div className="small">
@@ -132,6 +125,8 @@ export function CalcNutritionModal({ recipe, editable, onApply, onClose }: {
             </div>
           )}
 
+          <CalorieShares lines={result.lines} div={view === 'serving' ? result.servings : 1} />
+
           {recipe.perServing && recipe.perServingSource !== 'usda' && (
             <div className="panel" style={{ padding: '10px 12px' }}>
               <div className="small muted">On the recipe now · {nutritionSourceLabel(recipe.perServingSource)}</div>
@@ -140,15 +135,17 @@ export function CalcNutritionModal({ recipe, editable, onApply, onClose }: {
           )}
 
           <div>
-            <div className="flabel" style={{ marginBottom: 4 }}>How it’s calculated</div>
+            <div className="flabel" style={{ marginBottom: 4 }}>Per ingredient · {view === 'serving' ? 'per serving' : 'whole recipe'}</div>
             <p className="small muted" style={{ margin: 0 }}>
               Each ingredient is matched to a food in USDA FoodData Central, its amount is converted to grams, and USDA’s
               nutrients per 100 g are scaled to that weight. Everything is added up and divided by the servings.
+              No AI is involved: the values come straight from USDA’s published data.
             </p>
           </div>
           <div className="list panel">
             {result.lines.map((l) => (
               <BreakdownLine key={l.line} l={l} editable={editable} db={db!}
+                div={view === 'serving' ? result.servings : 1} totalKcal={result.total.kcal ?? 0}
                 override={overrides.find((o) => o.line === l.line)}
                 open={adjusting === l.line} onToggle={() => setAdjusting(adjusting === l.line ? null : l.line)}
                 onChange={(o) => { setOverride(o, l.line); setAdjusting(null); }} />
@@ -188,6 +185,65 @@ export function CalcNutritionModal({ recipe, editable, onApply, onClose }: {
   );
 }
 
+const MISSING_KEYS: [keyof UsdaNutrients, string][] = [['sugar', 'sugar'], ['fiber', 'fiber'], ['satFat', 'saturated fat'], ['sodiumMg', 'sodium']];
+
+function scaleBy(n: UsdaNutrients, f: number): UsdaNutrients {
+  const out: UsdaNutrients = {};
+  for (const k of Object.keys(n) as (keyof UsdaNutrients)[]) if (n[k] != null) out[k] = n[k]! * f;
+  return out;
+}
+
+/** All eight nutrients WeFit tracks, in a compact grid. */
+function NutrientGrid({ n, big }: { n: UsdaNutrients; big?: boolean }) {
+  const cells: [string, string, string?][] = [
+    [fmtNum(n.kcal ?? 0), 'kcal'],
+    [`${g1(n.protein)} g`, 'protein', 'var(--protein)'],
+    [`${g1(n.carbs)} g`, 'carbs', 'var(--carbs)'],
+    [`${g1(n.fat)} g`, 'fat', 'var(--fat)'],
+    [`${g1(n.sugar)} g`, 'sugar'],
+    [`${g1(n.fiber)} g`, 'fiber'],
+    [`${g1(n.satFat)} g`, 'sat. fat'],
+    [n.sodiumMg == null ? '–' : `${Math.round(n.sodiumMg)} mg`, 'sodium'],
+  ];
+  return (
+    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: big ? '10px 8px' : '4px 8px' }}>
+      {cells.map(([v, label, color]) => (
+        <div key={label} style={{ minWidth: 0 }}>
+          <div style={{ fontWeight: 600, fontSize: big ? 18 : 13, color }}>{v}</div>
+          <div className="small muted" style={{ fontSize: big ? 12 : 11 }}>{label}</div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Which ingredients the calories come from, biggest first. */
+function CalorieShares({ lines, div }: { lines: LineResult[]; div: number }) {
+  const counted = lines.filter((l) => l.nutrients && (l.nutrients.kcal ?? 0) > 0)
+    .sort((a, b) => (b.nutrients!.kcal ?? 0) - (a.nutrients!.kcal ?? 0));
+  const total = counted.reduce((t, l) => t + (l.nutrients!.kcal ?? 0), 0);
+  if (counted.length < 2 || total <= 0) return null;
+  return (
+    <div>
+      <div className="flabel" style={{ marginBottom: 6 }}>Where the calories come from</div>
+      <div className="col" style={{ gap: 6 }}>
+        {counted.map((l) => {
+          const kcal = l.nutrients!.kcal ?? 0;
+          return (
+            <div key={l.line}>
+              <div className="row small" style={{ gap: 8 }}>
+                <span className="grow trunc">{l.line}</span>
+                <span className="nowrap"><b>{fmtNum(kcal / div)}</b> kcal · {Math.round((kcal / total) * 100)}%</span>
+              </div>
+              <Meter value={kcal} max={total} color="var(--primary)" />
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 function FoodLink({ f }: { f: UsdaFood }) {
   return (
     <span>{f.description} <a href={usdaUrl(f.fdcId)} target="_blank" rel="noreferrer noopener">USDA #{f.fdcId} ↗</a></span>
@@ -198,9 +254,11 @@ const STATUS: Record<LineResult['status'], [string, string]> = {
   counted: ['Counted', 'ok'], estimated: ['Estimate', 'warn'], skipped: ['Not counted', 'bad'],
 };
 
-function BreakdownLine({ l, editable, db, override, open, onToggle, onChange }: {
+function BreakdownLine({ l, editable, db, override, open, onToggle, onChange, div, totalKcal }: {
   l: LineResult; editable: boolean; db: UsdaDatabase; override?: CalcOverride;
   open: boolean; onToggle: () => void; onChange: (o: CalcOverride | null) => void;
+  /** Divide the ingredient's amounts by this (the servings for per-serving view, 1 for the whole recipe). */
+  div: number; totalKcal: number;
 }) {
   const [label, cls] = STATUS[l.status];
   const n: UsdaNutrients | null = l.nutrients;
@@ -218,10 +276,19 @@ function BreakdownLine({ l, editable, db, override, open, onToggle, onChange }: 
       )}
       {l.gramsHow && <div className="small" style={{ marginTop: 4 }}>Weight: {l.gramsHow}</div>}
       {n && (
-        <div className="small" style={{ marginTop: 4 }}>
-          <b>{fmtNum(n.kcal ?? 0)} kcal</b> · <span style={{ color: 'var(--protein)' }}>protein {g1(n.protein)} g</span> · <span style={{ color: 'var(--carbs)' }}>carbs {g1(n.carbs)} g</span> · <span style={{ color: 'var(--fat)' }}>fat {g1(n.fat)} g</span>
+        <div style={{ marginTop: 6 }}>
+          <NutrientGrid n={scaleBy(n, 1 / div)} />
+          {totalKcal > 0 && (
+            <div className="small muted" style={{ marginTop: 4 }}>{Math.round(((n.kcal ?? 0) / totalKcal) * 100)}% of the recipe’s calories</div>
+          )}
           {l.match?.food.per100g.kcal != null && l.grams != null && (
-            <div className="faint">= {roundForDisplay(l.match.food.per100g.kcal)} kcal per 100 g × {fmtG(l.grams)} g ÷ 100</div>
+            <div className="small faint">
+              {roundForDisplay(l.match.food.per100g.kcal)} kcal per 100 g × {fmtG(l.grams)} g ÷ 100{div !== 1 ? ` ÷ ${roundForDisplay(div)} servings` : ''} = {fmtNum((n.kcal ?? 0) / div)} kcal.
+              The other nutrients are scaled the same way from USDA’s values per 100 g.
+            </div>
+          )}
+          {MISSING_KEYS.some(([k]) => l.match!.food.per100g[k] == null) && (
+            <div className="small faint">Not reported by USDA for this food: {MISSING_KEYS.filter(([k]) => l.match!.food.per100g[k] == null).map(([, t]) => t).join(', ')}.</div>
           )}
         </div>
       )}
