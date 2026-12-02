@@ -6,7 +6,7 @@ import { updateRecipe } from '../../data/recipes';
 import type { Nutrients, Recipe, RecipeSnapshot } from '../../data/types';
 import { ErrorLine, Meter, Modal, NumInput, Seg, Spinner, Toggle, useToast } from '../../components/ui';
 import { useMe } from '../../hooks/useSession';
-import { parseIngredient, roundForDisplay, servingsNumber } from '../../lib/recipes/ingredients';
+import { parseIngredient, roundForDisplay, servingsNumber, transformIngredient } from '../../lib/recipes/ingredients';
 import {
   calculateRecipe, fmtG, toNutrients, type CalcOverride, type LineResult, type NutritionCalcSettings,
 } from '../../lib/recipes/nutritionCalc';
@@ -185,6 +185,11 @@ export function CalcNutritionModal({ recipe, editable, onApply, onClose }: {
   );
 }
 
+/** The ingredient line with its amount for one serving when [div] is the number of servings ("6 eggs" ÷ 4 → "1 ½ eggs"). */
+function amountFor(line: string, div: number): string {
+  return div === 1 ? line : transformIngredient(line, 1 / div);
+}
+
 const MISSING_KEYS: [keyof UsdaNutrients, string][] = [['sugar', 'sugar'], ['fiber', 'fiber'], ['satFat', 'saturated fat'], ['sodiumMg', 'sodium']];
 
 function scaleBy(n: UsdaNutrients, f: number): UsdaNutrients {
@@ -232,7 +237,7 @@ function CalorieShares({ lines, div }: { lines: LineResult[]; div: number }) {
           return (
             <div key={l.line}>
               <div className="row small" style={{ gap: 8 }}>
-                <span className="grow trunc">{l.line}</span>
+                <span className="grow trunc">{amountFor(l.line, div)}</span>
                 <span className="nowrap"><b>{fmtNum(kcal / div)}</b> kcal · {Math.round((kcal / total) * 100)}%</span>
               </div>
               <Meter value={kcal} max={total} color="var(--primary)" />
@@ -265,7 +270,10 @@ function BreakdownLine({ l, editable, db, override, open, onToggle, onChange, di
   return (
     <div style={{ padding: '10px 12px' }}>
       <div className="row top" style={{ gap: 8 }}>
-        <b className="grow" style={{ fontWeight: 600 }}>{l.line}</b>
+        <div className="grow">
+          <b style={{ fontWeight: 600 }}>{amountFor(l.line, div)}</b>
+          {div !== 1 && amountFor(l.line, div) !== l.line && <div className="small faint">Whole recipe: {l.line}</div>}
+        </div>
         <span className={`pill ${cls}`}>{label}</span>
       </div>
       {l.match && (
@@ -274,7 +282,12 @@ function BreakdownLine({ l, editable, db, override, open, onToggle, onChange, di
           <div className="faint">{l.match.kind === 'curated' ? 'Matched by WeFit’s ingredient list' : l.match.kind === 'guess' ? 'Closest USDA food by name' : 'Chosen by you'}</div>
         </div>
       )}
-      {l.gramsHow && <div className="small" style={{ marginTop: 4 }}>Weight: {l.gramsHow}</div>}
+      {l.gramsHow && (div !== 1 && l.grams != null ? (
+        <div style={{ marginTop: 4 }}>
+          <div className="small"><b style={{ fontWeight: 500 }}>Weight per serving: {fmtG(l.grams / div)} g</b></div>
+          <div className="small faint">Whole recipe: {l.gramsHow}</div>
+        </div>
+      ) : <div className="small" style={{ marginTop: 4 }}>Weight: {l.gramsHow}</div>)}
       {n && (
         <div style={{ marginTop: 6 }}>
           <NutrientGrid n={scaleBy(n, 1 / div)} />
