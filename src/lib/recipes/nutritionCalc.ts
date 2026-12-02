@@ -11,7 +11,7 @@ import {
 } from './usda.ts';
 
 /** counted: weight from the recipe or a USDA measure. estimated: involved an assumption. skipped: not in the totals. */
-export type LineStatus = 'counted' | 'estimated' | 'skipped';
+export type LineStatus = 'counted' | 'estimated' | 'skipped' | 'negligible';
 
 /**
  * Your nutrition reference for an ingredient no database covers well: an Open Food Facts product, a
@@ -62,6 +62,7 @@ function savedMatch(saved: IngredientRef[], name: string): IngredientRef | null 
 
 /** Ingredients that aren't counted, or are only a best guess. */
 export function needsReference(l: LineResult): boolean {
+  if (l.status === 'negligible') return false; // too little to matter, whatever it matched
   return (l.status === 'skipped' && l.note !== 'Left out by you') || l.match?.kind === 'guess';
 }
 
@@ -93,9 +94,45 @@ export interface CalcResult {
   counted: number;
   estimated: number;
   skipped: number;
+  /** Seasonings, pinches and other tiny amounts left out on purpose. */
+  negligible: number;
 }
 
 const ML_PER_TSP = 4.92892;
+/** Foods below this (per 100 g) without an amount are left out: herbs, leafy greens, broth, water. */
+export const LOW_CALORIE_KCAL = 60;
+const SEASONING_WORDS = new Set([
+  'salt', 'pepper', 'peppercorn', 'peppercorns', 'spice', 'spices', 'seasoning', 'seasonings', 'herb', 'herbs', 'msg',
+  'paprika', 'cumin', 'cinnamon', 'nutmeg', 'oregano', 'thyme', 'basil', 'parsley', 'cilantro', 'coriander', 'dill',
+  'rosemary', 'sage', 'mint', 'chive', 'chives', 'bay', 'cayenne', 'chili', 'chilli', 'turmeric', 'curry', 'masala',
+  'allspice', 'cardamom', 'fennel', 'vanilla', 'extract', 'zest', 'smoke', 'togarashi', 'sumac', 'furikake', 'zaatar',
+  "za'atar", 'bouillon', 'maggi', 'worcestershire', 'worcester', 'tabasco', 'garnish', 'saffron', 'anise',
+  'tarragon', 'marjoram', 'fenugreek', 'ginger', 'garlic', 'flakes',
+]);
+
+/** Words that mark a line as seasoning: "salt and pepper", "liquid smoke", "chilli flakes", "seasonings". */
+export function isSeasoning(line: string): boolean {
+  return line.toLowerCase().split(/[^a-z']+/).some((w) => SEASONING_WORDS.has(w));
+}
+
+const SEASONING_NOTE = 'Seasoning without an amount: too little to matter, so it isn’t counted.';
+
+/** No amount ("salt to taste", "fresh parsley"): left out for seasonings and low-calorie foods; oil, butter, sugar… stay flagged. */
+function negligibleWithoutAmount(p: ParsedIngredient, food: UsdaFood, line: string): string | null {
+  if (p.quantity != null) return null;
+  if (isSeasoning(line) || food.category === 'Spices and Herbs') return SEASONING_NOTE;
+  const kcal = food.per100g.kcal;
+  if (kcal != null && kcal < LOW_CALORIE_KCAL) return `No amount, but it’s low in calories (${Math.round(kcal)} kcal per 100 g), so it isn’t counted.`;
+  return null;
+}
+
+/** Something no database knows, in a tiny amount (≤ 2 tsp), or a seasoning without an amount. */
+function tinyUnknown(p: ParsedIngredient, line: string): string | null {
+  if (p.quantity == null) return isSeasoning(line) ? SEASONING_NOTE : null;
+  const per = p.unit ? TSP_PER[p.unit] : undefined;
+  if (per == null) return null;
+  return p.quantity * per <= 2 + 1e-9 ? `Only ${trimDecimal(p.quantity)} ${p.unit}: too little to matter, so it isn’t counted.` : null;
+}
 const MASS_G: Record<string, number> = { g: 1, kg: 1000, mg: 0.001, oz: 28.3495, lb: 453.592 };
 const TSP_PER: Record<string, number> = {
   tsp: 1, tbsp: 3, cup: 48, 'fl oz': 6, pint: 96, quart: 192, gallon: 768,
@@ -255,7 +292,15 @@ export function calculateLine(db: UsdaDatabase, line: string, o?: CalcOverride, 
     : db.match(parsed.rest || line);
   const base = { line, grams: null, gramsHow: '', nutrients: null };
   if (o?.excluded) return { ...base, match: auto, status: 'skipped', note: 'Left out by you' };
-  if (!auto) return { ...base, match: null, status: 'skipped', note: 'No nutrition reference found. Fix it by searching products, scanning a barcode, an AI estimate or entering the label.' };
+  // A pinch or dash of anything is too little to matter (unless you entered a weight).
+  if (o?.grams == null && (parsed.unit === 'pinch' || parsed.unit === 'dash')) {
+    return { ...base, match: auto, status: 'negligible', note: `A ${parsed.unit} is too little to matter, so it isn’t counted.` };
+  }
+  if (!auto) {
+    const tiny = tinyUnknown(parsed, line);
+    if (tiny) return { ...base, match: null, status: 'negligible', note: tiny };
+    return { ...base, match: null, status: 'skipped', note: 'No nutrition reference found. Fix it by searching products, scanning a barcode, an AI estimate or entering the label.' };
+  }
 
   let match: FoodMatch = auto;
   let w: Weight | null = o?.grams != null && o.grams > 0 ? { grams: o.grams, how: `${fmtG(o.grams)} g (entered by you)`, estimated: false } : weigh(parsed, auto.food, line);
@@ -270,7 +315,11 @@ export function calculateLine(db: UsdaDatabase, line: string, o?: CalcOverride, 
       if (aw) { match = { food: alt, kind: 'guess' }; w = aw; break; }
     }
   }
-  if (!w) return { ...base, match: auto, status: 'skipped', note: skipReason(parsed) };
+  if (!w) {
+    const tiny = negligibleWithoutAmount(parsed, auto.food, line);
+    if (tiny) return { ...base, match: auto, status: 'negligible', note: tiny };
+    return { ...base, match: auto, status: 'skipped', note: skipReason(parsed) };
+  }
   const status: LineStatus = w.estimated || match.kind === 'guess' ? 'estimated' : 'counted';
   const note = match.kind === 'guess' ? 'Closest USDA food by name. Check it’s right, or adjust it to choose another.'
     : w.estimated ? 'Weight is an estimate.' : '';
@@ -284,9 +333,10 @@ export function calculateRecipe(db: UsdaDatabase, ingredients: string, servings:
   const s = servings > 0 ? servings : 1;
   return {
     lines, total, servings: s, perServing: scaleNutrients(total, 1 / s),
-    counted: lines.filter((l) => l.status !== 'skipped').length,
+    counted: lines.filter((l) => l.status === 'counted' || l.status === 'estimated').length,
     estimated: lines.filter((l) => l.status === 'estimated').length,
     skipped: lines.filter((l) => l.status === 'skipped').length,
+    negligible: lines.filter((l) => l.status === 'negligible').length,
   };
 }
 

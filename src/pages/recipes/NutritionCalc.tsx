@@ -128,7 +128,8 @@ export function CalcNutritionModal({ recipe, editable, onApply, onClose }: {
           </div>
 
           <div className="small">
-            Counted {result.counted} of {result.lines.length} ingredients{result.estimated > 0 ? `, ${result.estimated} with estimated amounts` : ''}.
+            Counted {result.counted} of {result.lines.length - result.negligible} ingredients{result.estimated > 0 ? `, ${result.estimated} with estimated amounts` : ''}
+            {result.negligible > 0 ? ` · ${result.negligible} tiny amount${result.negligible === 1 ? '' : 's'} (seasonings, pinches) left out on purpose` : ''}.
           </div>
           <MissingRefs lines={result.lines} editable={editable} onFix={setFixing} />
 
@@ -297,7 +298,7 @@ function MissingRefs({ lines, editable, onFix }: { lines: LineResult[]; editable
 }
 
 const STATUS: Record<LineResult['status'], [string, string]> = {
-  counted: ['Counted', 'ok'], estimated: ['Estimate', 'warn'], skipped: ['Not counted', 'bad'],
+  counted: ['Counted', 'ok'], estimated: ['Estimate', 'warn'], skipped: ['Not counted', 'bad'], negligible: ['Too small to count', 'muted'],
 };
 
 function BreakdownLine({ l, editable, changed, onFix, div, totalKcal }: {
@@ -374,10 +375,12 @@ export function NutritionCoverage({ recipe, onFix }: { recipe: RecipeSnapshot; o
   );
   if (!res || res.lines.length === 0) return null;
   const missing = res.lines.filter(needsReference).length;
-  if (!missing) return <div className="small ok">✓ All {res.lines.length} ingredients have a nutrition reference</div>;
+  const total = res.lines.length - res.negligible;
+  const tiny = res.negligible > 0 ? ` (${res.negligible} seasoning${res.negligible === 1 ? '' : 's'} too small to count)` : '';
+  if (!missing) return <div className="small ok">✓ All {total} ingredients that matter have a nutrition reference{tiny}</div>;
   return (
     <div className="row small" style={{ gap: 8, flexWrap: 'wrap' }}>
-      <span className="bad grow">{res.lines.length - missing} of {res.lines.length} ingredients have a nutrition reference · {missing} missing</span>
+      <span className="bad grow">{total - missing} of {total} ingredients have a nutrition reference · {missing} missing{tiny}</span>
       <button type="button" className="btn sm" onClick={onFix}>Fix {missing === 1 ? 'it' : `${missing}`}</button>
     </div>
   );
