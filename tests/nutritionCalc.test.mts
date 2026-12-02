@@ -54,7 +54,7 @@ test('real-world wording', () => {
   assert.equal(line('2 cans chopped tomatoes').status, 'estimated');
   assert.equal(line('1 tsp liquid smoke').match, null);
   assert.equal(line('1 tbsp Worcester sauce').match!.food.description, 'Sauce, worcestershire');
-  assert.equal(line('Salt and pepper to taste').status, 'skipped');
+  assert.equal(line('Salt and pepper to taste').status, 'negligible');
   assert.equal(line('Optional nuts').status, 'skipped');
 });
 
@@ -86,12 +86,29 @@ test('search requires every word', () => {
   assert.deepEqual(db.search('picantina'), []);
 });
 
+test('tiny amounts are left out, calorie-dense ones stay flagged', () => {
+  for (const l of ['Salt and pepper to taste', 'Pinch of sweet paprika', '1 pinch sugar', 'Fresh parsley', 'Liquid smoke',
+    'MSG', 'Togarashi', 'Seasonings', 'Cumin', 'Water', '1 tsp Picantina', '2 tsp zorblax']) {
+    const r = line(l);
+    assert.equal(r.status, 'negligible', l);
+    assert.equal(r.nutrients, null, l);
+    assert.ok(!needsReference(r), l);
+  }
+  for (const l of ['Little oil', '0.5x Oil', 'Butter for greasing', 'Tortilla crisps', '2 tbsp zorblax powder', 'Optional nuts']) {
+    assert.equal(line(l).status, 'skipped', l);
+  }
+  assert.equal(line('1 tsp paprika').status, 'counted');
+  assert.equal(calculateLine(db, 'Pinch of salt', { line: '', grams: 1 }).status, 'counted');
+  const r = calculateRecipe(db, '2 cups flour\nSalt to taste\nLittle oil', 1);
+  assert.deepEqual([r.counted, r.negligible, r.skipped], [1, 1, 1]);
+});
+
 test('saved references: found automatically, packages countable, sources named', () => {
   const picantina: IngredientRef = { key: 'picantina', name: 'Picantina', per100g: { kcal: 250, protein: 8, carbs: 40, fat: 5, sodiumMg: 18000 }, source: 'off', brand: 'Picantina', url: 'https://world.openfoodfacts.org/product/1' };
   const mushrooms: IngredientRef = { key: 'mushroom', name: 'Mushrooms, sliced', per100g: { kcal: 22 }, packageG: 250, source: 'scan', barcode: '123' };
   const saved = [picantina, mushrooms];
 
-  const missing = calculateLine(db, '1 tsp Picantina');
+  const missing = calculateLine(db, '2 tbsp Picantina');
   assert.equal(missing.match, null);
   assert.ok(needsReference(missing));
   assert.equal(missingReason(missing), 'Not found in USDA or your saved ingredients');
