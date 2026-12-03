@@ -1,9 +1,7 @@
 // Dialogs for acting on a recipe: log to diary, add to meal plan, add to groceries, share, pick.
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import {
-  addPlannedMeal, addToGroceryList, createGroceryList, logRecipe, MEAL_LABELS, mealForNow, shareRecipe, updateRecipe,
-} from '../../data/recipes';
+import { MEAL_LABELS, addPlannedMeal, addToGroceryList, changeRecipe, createGroceryList, logRecipe, mealForNow, shareRecipe } from '../../data/recipes';
 import { MEALS, type Meal, type Recipe, type RecipeSnapshot } from '../../data/types';
 import { EmojiField } from '../../components/EmojiText';
 import { useAiSettings } from '../../components/PhotoTab';
@@ -28,7 +26,7 @@ export function EstimateNutritionButton({ recipe, onDone }: { recipe: Recipe; on
   const { key, model } = useAiSettings();
   const est = useAction(async () => {
     const perServing = await estimateRecipeNutrition(recipe, { key, model });
-    updateRecipe(uid, recipe.id, { perServing, perServingSource: 'ai' });
+    changeRecipe(uid, recipe, { perServing, perServingSource: 'ai' });
     toast(`Estimated ${fmtNum(perServing.kcal)} kcal per serving`);
     onDone?.();
   });

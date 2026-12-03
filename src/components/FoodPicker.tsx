@@ -8,7 +8,7 @@ import { useAction } from '../hooks/useAction';
 import { useDoc, useQuery } from '../hooks/useFirestore';
 import { useMe } from '../hooks/useSession';
 import { randomId } from '../lib/avatar';
-import { lookupBarcode, searchOpenFoodFacts } from '../lib/foodSearch';
+import { countryLabel, lookupBarcode, productCountry, searchOpenFoodFacts, servingText } from '../lib/foodSearch';
 import { BarcodeScanner } from './BarcodeScanner';
 import { searchGeneric } from '../lib/genericFoods';
 import { NUTRIENT_LABELS, scaleNutrients } from '../lib/nutrition';
@@ -55,7 +55,7 @@ function FoodRow({ f, onPick }: { f: Food; onPick: (f: Food) => void }) {
     <button type="button" className="li" onClick={() => onPick(f)}>
       <div className="main">
         <div className="name"><span className={`src ${f.source === 'off' ? 'off' : f.source === 'generic' ? 'ref' : 'my'}`}>{f.source === 'off' ? 'OFF' : f.source === 'generic' ? 'REF' : 'MY'}</span>{f.name}</div>
-        <div className="sub">{f.brand ? `${f.brand} · ` : ''}{f.perServing ? `per ${f.servingLabel ?? 'serving'}` : serving ? `${f.servingLabel ?? ''} (${fmtNum(f.servingG)} g)` : 'per 100 g'}</div>
+        <div className="sub">{f.brand ? `${f.brand} · ` : ''}{f.perServing ? `per ${f.servingLabel ?? 'serving'}` : serving ? servingText(f.servingLabel, f.servingG) : 'per 100 g'}</div>
       </div>
       <div className="end">
         <b>{fmtNum(serving ? serving.kcal : f.per100.kcal)}</b> <span className="small muted">kcal</span>
@@ -70,6 +70,8 @@ function SearchTab({ onPick }: { onPick: (f: Food) => void }) {
   const [remote, setRemote] = useState<Food[]>([]);
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const country = productCountry();
   const { uid } = useMe();
   const mine = useQuery<Food>(query(foodsCol(uid)), `foods:${uid}`);
   const term = q.trim();
@@ -87,11 +89,11 @@ function SearchTab({ onPick }: { onPick: (f: Food) => void }) {
     const t = setTimeout(() => {
       searchOpenFoodFacts(term, ctl.signal)
         .then((r) => setRemote(r))
-        .catch((e) => { if (e.name !== 'AbortError') setErr('Food database unreachable — try again or use quick add'); })
+        .catch((e) => { if (e.name !== 'AbortError') setErr('Couldn’t reach Open Food Facts just now. Try again, or use quick add.'); })
         .finally(() => !ctl.signal.aborted && setLoading(false));
     }, 300);
     return () => { clearTimeout(t); ctl.abort(); };
-  }, [term]);
+  }, [term, attempt]);
 
   return (
     <div className="col">
@@ -105,11 +107,19 @@ function SearchTab({ onPick }: { onPick: (f: Food) => void }) {
       )}
       {term.length >= 3 && (
         <div className="panel">
-          <div className="list-sep row">Packaged foods {loading && <Spinner />}</div>
+          <div className="list-sep row">
+            <span className="grow">Packaged foods{country !== 'any' ? ` · ${countryLabel(country)} first` : ''} {loading && <Spinner />}</span>
+            <Link to="/settings#food-database" className="small" style={{ fontWeight: 400 }}>Change</Link>
+          </div>
           {loading && remote.length === 0 && <div style={{ padding: '4px 16px 12px' }}><Skeleton h={64} /></div>}
           <div className="list">{remote.map((f) => <FoodRow key={f.id} f={f} onPick={onPick} />)}</div>
           {!loading && !err && remote.length === 0 && <div className="small muted" style={{ padding: '4px 16px 12px' }}>No packaged foods matched.</div>}
-          {err && <div style={{ padding: '4px 16px 12px' }}><ErrorLine>{err}</ErrorLine></div>}
+          {err && (
+            <div className="row" style={{ padding: '4px 16px 12px' }}>
+              <span className="grow"><ErrorLine>{err}</ErrorLine></span>
+              <button type="button" className="btn sm" onClick={() => setAttempt((a) => a + 1)}>Try again</button>
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -306,7 +316,7 @@ function AmountStep({ food, date, meal, onBack, onDone }: { food: Food; date: st
       </div>
       {hasServing && !food.perServing && (
         <Seg value={mode} onChange={(m) => { setMode(m); setQty(m === 'serving' ? 1 : Math.round(food.servingG ?? 100)); }}
-          options={[{ v: 'serving', l: `Servings (${food.servingLabel ?? ''} · ${fmtNum(food.servingG)} g)` }, { v: 'g', l: 'Grams' }]} block />
+          options={[{ v: 'serving', l: `Servings (${servingText(food.servingLabel, food.servingG)})` }, { v: 'g', l: 'Grams' }]} block />
       )}
       <label className="f">
         <span>{mode === 'serving' ? 'Number of servings' : 'Amount'}</span>

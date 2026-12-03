@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
-import { emptyRecipe, saveRecipe, uploadRecipePhoto } from '../../data/recipes';
+import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
+import { background } from '../../data/api';
+import { emptyRecipe, prepareVariation, saveRecipe, syncVariations, uploadRecipePhoto } from '../../data/recipes';
+import { changedParts, newVariation, partLabel, sameField } from '../../lib/recipes/variations';
 import { NUTRIENT_KEYS, type Nutrients, type Recipe, type RecipePhoto, type RecipeSnapshot } from '../../data/types';
 import { useAiSettings } from '../../components/PhotoTab';
 import { ActionButton, ErrorLine, Icon, NumInput, Panel, Skeleton, UploadProgress, useToast } from '../../components/ui';
@@ -11,13 +13,13 @@ import { parseNutritionText } from '../../lib/recipes/nutritionText';
 import { NUTRIENT_LABELS } from '../../lib/nutrition';
 import { RecipeImage, RecipesNav, Stars } from './bits';
 import { CalcNutritionModal, NutritionCoverage } from './NutritionCalc';
-import { useRecipe, useRecipes } from './data';
+import { useIngredientRefs, useRecipe, useRecipes } from './data';
 
 export const DRAFT_KEY = 'wefit.recipe.draft';
 /** Set alongside a draft made by AI: what the model assumed, shown above the form. */
 export const DRAFT_AI_NOTE_KEY = 'wefit.recipe.draft.ai';
 
-type Draft = RecipeSnapshot & Partial<Pick<Recipe, 'rating' | 'favorite' | 'imagePath'>>;
+type Draft = RecipeSnapshot & Partial<Pick<Recipe, 'rating' | 'favorite' | 'imagePath' | 'parentId' | 'overrides'>>;
 type NVals = Partial<Record<keyof Nutrients, number | ''>>;
 
 function toVals(n: Nutrients | null | undefined): NVals {
@@ -37,9 +39,25 @@ export default function RecipeEditor() {
   const { id } = useParams();
   const { uid } = useMe();
   const existing = useRecipe(uid, id);
-  if (id && existing.loading) return <div className="page"><RecipesNav /><Skeleton h={300} /></div>;
+  // A new variation (?base=…) or an existing one: load the recipe it's based on.
+  const baseParam = !id ? new URLSearchParams(location.search).get('base') : null;
+  const baseId = baseParam ?? existing.data?.parentId ?? undefined;
+  const baseDoc = useRecipe(uid, baseId);
+  if ((id && existing.loading) || (baseId && baseDoc.loading)) return <div className="page"><RecipesNav /><Skeleton h={300} /></div>;
   if (id && !existing.data) return <div className="page"><RecipesNav /><p>Recipe not found. <Link to="/recipes">Back</Link></p></div>;
-  return <EditorForm key={id ?? 'new'} id={id ?? null} initial={id ? existing.data! : null} />;
+  // No nesting: a variation of a variation is made from its base.
+  if (baseParam && baseDoc.data?.parentId) return <Navigate to={`/recipes/new?base=${baseDoc.data.parentId}`} replace />;
+  const base = baseId ? baseDoc.data ?? null : null;
+  if (baseParam && !base) return <div className="page"><RecipesNav /><p>Recipe not found. <Link to="/recipes">Back</Link></p></div>;
+  const initial = id ? existing.data! : baseParam && base ? (newVariation(base) as Recipe) : null;
+  return <EditorForm key={id ?? `new:${baseParam ?? ''}`} id={id ?? null} initial={initial} base={base} />;
+}
+
+/** Under a field of a variation: whether it follows the base recipe, with a way back to the base's value. */
+function BaseHint({ same, onReset }: { same: boolean; onReset: () => void }) {
+  return same
+    ? <span className="small muted base-hint">Same as base recipe</span>
+    : <span className="small base-hint changed">Changed in this variation · <button type="button" className="linkish" onClick={onReset}>Reset to base</button></span>;
 }
 
 function readDraft(): Draft | null {
@@ -47,12 +65,13 @@ function readDraft(): Draft | null {
   try { const s = sessionStorage.getItem(DRAFT_KEY); return s ? JSON.parse(s) : null; } catch { return null; }
 }
 
-function EditorForm({ id, initial }: { id: string | null; initial: Recipe | null }) {
+function EditorForm({ id, initial, base }: { id: string | null; initial: Recipe | null; base: Recipe | null }) {
   const { uid } = useMe();
   const nav = useNavigate();
   const toast = useToast();
   const { key, model } = useAiSettings();
   const all = useRecipes(uid);
+  const refs = useIngredientRefs(uid);
   const [r, setR] = useState<Draft>(() => ({ ...emptyRecipe(), rating: 0, favorite: false, ...(initial ?? readDraft() ?? {}) }));
   const [nvals, setNvals] = useState<NVals>(() => toVals(r.perServing));
   const [nSource, setNSource] = useState(r.perServingSource ?? null);
@@ -65,6 +84,17 @@ function EditorForm({ id, initial }: { id: string | null; initial: Recipe | null
   const [pct, setPct] = useState<number | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setR((x) => ({ ...x, [k]: v }));
+  const all2 = all.data;
+  const variationCount = !base && id ? all2.filter((x) => x.parentId === id).length : 0;
+  /** On a variation: hint under a field comparing it with the base recipe. */
+  const hint = (...ks: (keyof Draft & keyof Recipe)[]) => base && (
+    <BaseHint same={ks.every((k) => sameField(k, r[k], base[k]))}
+      onReset={() => setR((x) => ({ ...x, ...Object.fromEntries(ks.map((k) => [k, base[k] ?? (k === 'imagePath' ? undefined : '')])) }))} />
+  );
+  const changed = base ? changedParts(base, { ...r, perServing: fromVals(nvals), perServingSource: fromVals(nvals) ? nSource ?? 'manual' : null }) : [];
+  // A variation with other ingredients still showing the base recipe's (non-calculated) nutrition.
+  const staleNutrition = !!base && (changed.includes('ingredients') || changed.includes('servings')) && nSource !== 'usda'
+    && !!base.perServing && sameField('perServing', fromVals(nvals), base.perServing);
 
   const knownCats = useMemo(() => [...new Set(all.data.flatMap((x) => x.categories ?? []))].filter((c) => !r.categories.includes(c)).sort(), [all.data, r.categories]);
 
@@ -113,22 +143,36 @@ function EditorForm({ id, initial }: { id: string | null; initial: Recipe | null
       ingredients: r.ingredients.split('\n').map((l) => l.trim()).filter(Boolean).join('\n'),
       directions: r.directions.split('\n').map((l) => l.trim()).filter(Boolean).join('\n'),
     };
-    const newId = saveRecipe(uid, id, data);
+    const final = base ? await prepareVariation(uid, base, data) : data;
+    const newId = saveRecipe(uid, id, final);
+    // A base recipe passes its changes on to its variations (except the parts each changed).
+    if (!base && id && variationCount > 0) {
+      background(syncVariations(uid, { ...(initial as Recipe), ...final, id }, all.data.filter((x) => x.parentId === id), refs.data), 'the recipe\'s variations');
+    }
     try { sessionStorage.removeItem(DRAFT_KEY); sessionStorage.removeItem(DRAFT_AI_NOTE_KEY); } catch { /* ignore */ }
-    toast(id ? 'Recipe saved' : 'Recipe added to your recipes');
+    toast(base && !id ? 'Variation added to your recipes' : id ? 'Recipe saved' : 'Recipe added to your recipes');
     nav(`/recipes/${newId}`, { replace: true });
   });
 
   useEffect(() => () => { try { sessionStorage.removeItem(DRAFT_KEY); sessionStorage.removeItem(DRAFT_AI_NOTE_KEY); } catch { /* ignore */ } }, []);
 
-  const text = (k: keyof Draft, label: string, ph = '') => (
-    <label className="f"><span>{label}</span><input value={String(r[k] ?? '')} placeholder={ph} onChange={(e) => set(k, e.target.value as never)} /></label>
+  const text = (k: keyof Draft & keyof Recipe, label: string, ph = '') => (
+    <label className="f"><span>{label}</span><input value={String(r[k] ?? '')} placeholder={ph} onChange={(e) => set(k, e.target.value as never)} />{hint(k)}</label>
   );
 
   return (
     <div className="page">
       <RecipesNav />
-      <h1>{id ? 'Edit recipe' : aiNote != null ? 'Review AI recipe' : r.sourceUrl ? 'Review imported recipe' : 'New recipe'}</h1>
+      <h1>{base ? (id ? 'Edit variation' : 'New variation') : id ? 'Edit recipe' : aiNote != null ? 'Review AI recipe' : r.sourceUrl ? 'Review imported recipe' : 'New recipe'}</h1>
+      {base && (
+        <div className="variation-of" style={{ display: 'block' }}>
+          <b>Variation of “{base.name}”.</b> Change what's different in this version. Everything you leave the same keeps following the base recipe when it's edited.
+          {changed.length > 0 && <div className="small" style={{ marginTop: 4 }}>Changed: {changed.map((p) => partLabel(p).toLowerCase()).join(', ')}</div>}
+        </div>
+      )}
+      {variationCount > 0 && (
+        <p className="small muted" style={{ margin: 0 }}>Changes here also update this recipe's {variationCount} variation{variationCount === 1 ? '' : 's'}, except the parts a variation changed itself.</p>
+      )}
       {aiNote != null && (
         <div className="warn-box small">
           <b>✨ Drafted by AI from your photo.</b> Quantities, steps and nutrition are estimates: adjust anything below, then save.
@@ -139,7 +183,7 @@ function EditorForm({ id, initial }: { id: string | null; initial: Recipe | null
       <Panel title="Basics">
         <div className="col gap2">
           <label className="f"><span>Name *</span><input value={r.name} onChange={(e) => set('name', e.target.value)} autoFocus={!id} /></label>
-          <label className="f"><span>Description</span><textarea rows={2} value={r.description} onChange={(e) => set('description', e.target.value)} /></label>
+          <label className="f"><span>Description</span><textarea rows={2} value={r.description} onChange={(e) => set('description', e.target.value)} />{hint('description')}</label>
           <div className="fgrid">
             {text('servings', 'Servings / yield', 'e.g. 4 servings')}
             {text('difficulty', 'Difficulty', 'e.g. Easy')}
@@ -159,6 +203,7 @@ function EditorForm({ id, initial }: { id: string | null; initial: Recipe | null
               {r.categories.map((c) => <button key={c} type="button" className="chip on" onClick={() => set('categories', r.categories.filter((x) => x !== c))}>{c} ✕</button>)}
               {knownCats.map((c) => <button key={c} type="button" className="chip" onClick={() => addCat(c)}>+ {c}</button>)}
             </div>
+            {hint('categories')}
             <div className="row">
               <input placeholder="New category" value={catInput} onChange={(e) => setCatInput(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addCat(catInput); } }} />
               <button type="button" className="btn" onClick={() => addCat(catInput)} disabled={!catInput.trim()}>Add</button>
@@ -190,6 +235,8 @@ function EditorForm({ id, initial }: { id: string | null; initial: Recipe | null
               ))}
             </div>
           )}
+          {base && <BaseHint same={sameField('imageUrl', r.imageUrl, base.imageUrl) && sameField('photos', r.photos, base.photos)}
+            onReset={() => setR((x) => ({ ...x, imageUrl: base.imageUrl, imagePath: base.imagePath, photos: base.photos ?? [] }))} />}
           <ActionButton state={upload.state} pendingLabel="Uploading…" onClick={() => fileRef.current?.click()}><Icon name="camera" size={18} /> Add photos</ActionButton>
           {pct != null && <UploadProgress pct={pct} />}
           <ErrorLine>{upload.error}</ErrorLine>
@@ -200,11 +247,13 @@ function EditorForm({ id, initial }: { id: string | null; initial: Recipe | null
         <textarea rows={8} value={r.ingredients} onChange={(e) => set('ingredients', e.target.value)}
           placeholder={'One per line, e.g.\n2 cups flour\n1 tsp salt\n\nFor the sauce:\n1 can tomatoes'} />
         <p className="small muted" style={{ margin: '6px 0 0' }}>Lines ending with ":" become section headings.</p>
+        {hint('ingredients')}
         <div style={{ marginTop: 8 }}><NutritionCoverage recipe={r} onFix={() => setCalcOpen(true)} /></div>
       </Panel>
 
       <Panel title="Directions">
         <textarea rows={8} value={r.directions} onChange={(e) => set('directions', e.target.value)} placeholder={'One step per line. Times like "bake 25 minutes" become timers.'} />
+        {hint('directions')}
       </Panel>
 
       <Panel title="Nutrition per serving" right={nSource === 'ai' ? <span className="pill">AI estimate</span> : nSource === 'usda' ? <span className="pill ok">USDA calculated</span> : undefined}>
@@ -218,6 +267,12 @@ function EditorForm({ id, initial }: { id: string | null; initial: Recipe | null
               : <Link className="btn sm" to="/settings#ai">Set up AI estimates</Link>}
           </div>
           <ErrorLine>{estimate.error}</ErrorLine>
+          {staleNutrition && (
+            <div className="warn-box small">These are still the base recipe's numbers, but this variation's ingredients or servings are different. Use <b>Calculate from ingredients</b> to work them out for this version.</div>
+          )}
+          {base && nSource === 'usda' && changed.includes('ingredients') && (
+            <p className="small muted" style={{ margin: 0 }}>Calculated nutrition is worked out again for this variation's ingredients when you save.</p>
+          )}
           <div className="fgrid">
             {NUTRIENT_KEYS.map((k) => (
               <label key={k} className="f"><span>{NUTRIENT_LABELS[k].label}{k === 'kcal' ? ' *' : ''}</span>
@@ -235,7 +290,7 @@ function EditorForm({ id, initial }: { id: string | null; initial: Recipe | null
 
       <Panel title="Notes & source">
         <div className="col">
-          <label className="f"><span>Notes</span><textarea rows={3} value={r.notes} onChange={(e) => set('notes', e.target.value)} /></label>
+          <label className="f"><span>Notes</span><textarea rows={3} value={r.notes} onChange={(e) => set('notes', e.target.value)} />{hint('notes')}</label>
           <div className="fgrid">
             {text('source', 'Source', 'e.g. Grandma, Budget Bytes')}
             {text('sourceUrl', 'Source link', 'https://…')}

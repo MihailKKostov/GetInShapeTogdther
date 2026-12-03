@@ -362,6 +362,10 @@ export interface Recipe extends RecipeSnapshot {
   /** Set when saved from a friend's shared recipe. */
   /** Where a copied recipe came from: a feed post or a friend's recipe book. */
   sharedFrom?: { uid: string; name: string; postId?: string; recipeId?: string } | null;
+  /** Set on a variation: the id of the recipe it's based on. Only base recipes have variations (no nesting). */
+  parentId?: string | null;
+  /** On a variation: the parts it changes (see lib/recipes/variations). Every other part follows the base recipe. */
+  overrides?: string[];
 }
 
 /** users/{uid}/groceryLists/{id} */

@@ -2,7 +2,7 @@
 // recipes, grocery lists, meal plan, pantry and menus (all private to the owner),
 // plus logging recipes to the food diary and sharing them with friends.
 import {
-  collection, deleteDoc, doc, getDocs, query, serverTimestamp, setDoc, updateDoc, where, writeBatch,
+  collection, deleteDoc, doc, getDoc, getDocs, query, serverTimestamp, setDoc, updateDoc, where, writeBatch,
   type DocumentData,
 } from 'firebase/firestore';
 import { db, loadStorage } from '../firebase';
@@ -13,6 +13,8 @@ import { guessAisle } from '../lib/recipes/aisles';
 import { combineIngredients, isHeader, parseIngredient } from '../lib/recipes/ingredients';
 import { addFoodEntry, background, createPost, uploadImage } from './api';
 import type { IngredientRef } from '../lib/recipes/nutritionCalc';
+import { changedParts, inheritPatch, ownNutrition, sameField, type Part } from '../lib/recipes/variations';
+import { loadUsda } from '../lib/recipes/usdaLoad';
 import type {
   Food, FoodEntry, GroceryItem, Meal, Nutrients, PantryItem, PlannedMeal, Recipe, RecipeMenu, RecipePhoto,
   RecipeSnapshot,
@@ -72,9 +74,93 @@ export function updateRecipe(uid: string, id: string, patch: Partial<Recipe>) {
   background(updateDoc(doc(recipesCol(uid), id), patch as DocumentData), 'your recipe');
 }
 
+// ───────────────────────── variations
+
+const variationsQuery = (uid: string, baseId: string) => query(recipesCol(uid), where('parentId', '==', baseId));
+
+async function savedRefs(uid: string): Promise<IngredientRef[]> {
+  return (await getDocs(ingredientRefsCol(uid))).docs.map((d) => d.data() as IngredientRef);
+}
+
+/**
+ * A variation about to be saved, with the parts it changes recorded and, when its ingredients or
+ * servings differ from the base, its USDA-calculated nutrition worked out for its own ingredients.
+ */
+export async function prepareVariation(uid: string, base: Recipe, v: Partial<Recipe>): Promise<Partial<Recipe>> {
+  const changed = changedParts(base, v);
+  let out: Partial<Recipe> = { ...v, parentId: base.id, overrides: changed };
+  if (v.perServingSource === 'usda' && (changed.includes('ingredients') || changed.includes('servings'))) {
+    const own = ownNutrition(await loadUsda(), out, changed, await savedRefs(uid).catch(() => []));
+    if (own) out = { ...out, ...own };
+  }
+  return out;
+}
+
+/**
+ * Bring a base recipe's variations in line with it: every part a variation doesn't change is copied
+ * over. Pass the variations when they're already loaded so the update is queued straight away.
+ */
+export async function syncVariations(uid: string, base: Recipe, known?: Recipe[], saved?: IngredientRef[]) {
+  const variations = known ?? (await getDocs(variationsQuery(uid, base.id))).docs.map((d) => ({ ...(d.data() as Recipe), id: d.id }));
+  const batch = writeBatch(db);
+  const recalc: Recipe[] = [];
+  for (const v of variations) {
+    const own = (v.overrides ?? []) as Part[];
+    const patch = inheritPatch(base, v);
+    if (Object.keys(patch).length === 0) continue;
+    batch.update(doc(recipesCol(uid), v.id), patch as DocumentData);
+    const next = { ...v, ...patch };
+    if (next.perServingSource === 'usda' && (own.includes('ingredients') || own.includes('servings'))) recalc.push(next);
+  }
+  await batch.commit();
+  // Variations with their own ingredients or servings: calculated nutrition for their own recipe.
+  if (!recalc.length) return;
+  const usda = await loadUsda();
+  const refs = saved ?? (await savedRefs(uid).catch(() => []));
+  for (const v of recalc) {
+    const nutrition = ownNutrition(usda, v, (v.overrides ?? []) as Part[], refs);
+    if (nutrition && !sameField('perServing', nutrition.perServing, v.perServing)) updateRecipe(uid, v.id, nutrition);
+  }
+}
+
+/**
+ * Change part of a recipe outside the editor (e.g. apply calculated nutrition) and keep variations in
+ * step: a variation records what it now changes; a base recipe passes the change on to its variations.
+ */
+export function changeRecipe(uid: string, r: Recipe, patch: Partial<Recipe>, known?: Recipe[]) {
+  const next = { ...r, ...patch };
+  if (r.parentId) {
+    background((async () => {
+      const base = await getDoc(doc(recipesCol(uid), r.parentId!));
+      const extra = base.exists() ? { overrides: changedParts(base.data() as Recipe, next) } : { parentId: null, overrides: [] };
+      await updateDoc(doc(recipesCol(uid), r.id), { ...patch, ...extra } as DocumentData);
+    })(), 'your recipe');
+  } else {
+    updateRecipe(uid, r.id, patch);
+    background(syncVariations(uid, next, known), 'the recipe\'s variations');
+  }
+}
+
+/** Make a variation a standalone recipe with what it has now. */
+export function detachVariation(uid: string, id: string) {
+  updateRecipe(uid, id, { parentId: null, overrides: [] });
+}
+
 export async function deleteRecipe(uid: string, r: Recipe) {
   const batch = writeBatch(db);
   batch.delete(doc(recipesCol(uid), r.id));
+  // Variations of a deleted recipe stay, as standalone recipes. Photos they share with it stay too.
+  const related = r.parentId
+    ? [...(await getDocs(variationsQuery(uid, r.parentId))).docs, await getDoc(doc(recipesCol(uid), r.parentId))]
+    : (await getDocs(variationsQuery(uid, r.id))).docs;
+  const inUse = new Set<string>();
+  for (const d of related) {
+    if (!d.exists() || d.id === r.id) continue;
+    const o = d.data() as Recipe;
+    if (!r.parentId) batch.update(d.ref, { parentId: null, overrides: [] });
+    if (o.imagePath) inUse.add(o.imagePath);
+    for (const p of o.photos ?? []) if (p.path) inUse.add(p.path);
+  }
   // Like RecipeMan: remove the recipe from the meal plan and from menus.
   const planned = await getDocs(query(mealPlanCol(uid), where('recipeId', '==', r.id)));
   planned.docs.forEach((d) => batch.delete(d.ref));
@@ -84,7 +170,7 @@ export async function deleteRecipe(uid: string, r: Recipe) {
     if (m.items?.some((i) => i.recipeId === r.id)) batch.update(d.ref, { items: m.items.filter((i) => i.recipeId !== r.id) });
   });
   background(batch.commit(), 'your recipe');
-  const paths = [r.imagePath, ...(r.photos ?? []).map((p) => p.path)].filter((p): p is string => !!p);
+  const paths = [r.imagePath, ...(r.photos ?? []).map((p) => p.path)].filter((p): p is string => !!p && !inUse.has(p));
   if (paths.length) {
     const { storage, ref, deleteObject } = await loadStorage();
     await Promise.all(paths.map((p) => deleteObject(ref(storage, p)).catch(() => undefined)));
