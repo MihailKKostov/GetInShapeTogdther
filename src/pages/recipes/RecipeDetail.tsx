@@ -1,14 +1,17 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { deleteRecipe, markCooked, updateRecipe } from '../../data/recipes';
+import { changeRecipe, deleteRecipe, detachVariation, markCooked, updateRecipe } from '../../data/recipes';
+import type { Recipe } from '../../data/types';
+import { partLabel, type Part } from '../../lib/recipes/variations';
+import { VariationsModal } from './Library';
 import { ActionButton, Empty, Icon, Skeleton, Toggle, useToast } from '../../components/ui';
 import { useAction } from '../../hooks/useAction';
 import { useMe } from '../../hooks/useSession';
 import { relTime } from '../../lib/dates';
 import { ingredientLines, transformIngredient } from '../../lib/recipes/ingredients';
 import { useWakeLock } from '../Activities';
-import { RecipesNav, Stars } from './bits';
-import { useRecipe } from './data';
+import { RecipeImage, RecipesNav, Stars } from './bits';
+import { useRecipe, useRecipes } from './data';
 import { EstimateNutritionButton, GroceryModal, LogRecipeModal, PlanModal, ShareRecipeModal } from './dialogs';
 import { CalcNutritionButton } from './NutritionCalc';
 import { RecipeView, useScale } from './RecipeView';
@@ -24,6 +27,9 @@ export default function RecipeDetail() {
   const scale = useScale(r.data ?? { servings: '' } as never);
   const [dialog, setDialog] = useState<'log' | 'plan' | 'grocery' | 'share' | null>(null);
   const [menu, setMenu] = useState(false);
+  const [varMenu, setVarMenu] = useState(false);
+  const [varList, setVarList] = useState(false);
+  const all = useRecipes(uid);
   const [awake, setAwakeState] = useState(() => { try { return localStorage.getItem(AWAKE_KEY) !== 'off'; } catch { return true; } });
   const setAwake = (v: boolean) => { setAwakeState(v); try { localStorage.setItem(AWAKE_KEY, v ? 'on' : 'off'); } catch { /* ignore */ } };
   useWakeLock(awake && !!r.data);
@@ -32,6 +38,10 @@ export default function RecipeDetail() {
   if (r.loading) return <div className="page"><RecipesNav /><Skeleton h={280} /></div>;
   if (!r.data) return <div className="page"><RecipesNav /><div className="panel"><Empty icon="🤷" title="Recipe not found"><Link to="/recipes">Back to recipes</Link></Empty></div></div>;
   const recipe = r.data;
+  const base = recipe.parentId ? all.data.find((x) => x.id === recipe.parentId) ?? null : null;
+  const variations = recipe.parentId ? [] : all.data.filter((x) => x.parentId === recipe.id).sort((a, b) => a.name.localeCompare(b.name));
+  const deleteText = `Delete "${recipe.name}"?` + (variations.length === 1 ? '\n\nIts variation is kept as a standalone recipe.'
+    : variations.length > 1 ? `\n\nIts ${variations.length} variations are kept as standalone recipes.` : '');
 
   const shareText = async () => {
     const text = [
@@ -49,7 +59,7 @@ export default function RecipeDetail() {
       <RecipesNav />
       <RecipeView r={recipe} scale={scale}
         onApplyNutrition={(perServing, nutritionCalc) => {
-          updateRecipe(uid, recipe.id, { perServing, perServingSource: 'usda', nutritionCalc });
+          changeRecipe(uid, recipe, { perServing, perServingSource: 'usda', nutritionCalc }, variations);
           toast(`${perServing.kcal} kcal per serving, calculated from USDA data`);
         }}
         header={
@@ -61,7 +71,28 @@ export default function RecipeDetail() {
                 aria-label={recipe.favorite ? 'Remove from favorites' : 'Add to favorites'} onClick={() => updateRecipe(uid, recipe.id, { favorite: !recipe.favorite })}>
                 {recipe.favorite ? '♥' : '♡'}
               </button>
-              <button className="icon-btn" aria-label="More" aria-expanded={menu} onClick={() => setMenu((m) => !m)}><Icon name="more" /></button>
+              {!recipe.parentId && (
+                <button className="icon-btn var-btn" aria-label={`Variations (${variations.length})`} aria-expanded={varMenu} title="Variations"
+                  onClick={() => { setVarMenu((m) => !m); setMenu(false); }}>
+                  <Icon name="branch" />
+                  {variations.length > 0 && <span className="var-count">{variations.length}</span>}
+                </button>
+              )}
+              {varMenu && (
+                <div className="panel" style={{ position: 'absolute', right: 0, top: 42, zIndex: 30, minWidth: 240, maxWidth: 'min(320px, 86vw)', boxShadow: 'var(--shadow-lg)' }}>
+                  <div className="small muted" style={{ padding: '10px 16px 4px', fontWeight: 600 }}>{variations.length ? 'Variations' : 'No variations yet'}</div>
+                  <div className="list" style={{ maxHeight: '50vh', overflowY: 'auto' }} onClick={() => setVarMenu(false)}>
+                    {variations.map((v) => (
+                      <Link key={v.id} className="li" to={`/recipes/${v.id}`}>
+                        <RecipeImage r={v} className="recipe-thumb" style={{ width: 32, height: 32, borderRadius: 6 }} />
+                        <span className="main trunc">{v.name}</span>
+                      </Link>
+                    ))}
+                    <Link className="li" to={`/recipes/new?base=${recipe.id}`} style={{ color: 'var(--primary)', fontWeight: 600 }}>＋ New variation</Link>
+                  </div>
+                </div>
+              )}
+              <button className="icon-btn" aria-label="More" aria-expanded={menu} onClick={() => { setMenu((m) => !m); setVarMenu(false); }}><Icon name="more" /></button>
               {menu && (
                 <div className="panel" style={{ position: 'absolute', right: 0, top: 42, zIndex: 30, minWidth: 210, boxShadow: 'var(--shadow-lg)' }} onClick={() => setMenu(false)}>
                   <div className="list">
@@ -69,7 +100,14 @@ export default function RecipeDetail() {
                     <button className="li" onClick={() => { markCooked(uid, recipe.id); toast('Marked as cooked today'); }}>✅ Mark as cooked today</button>
                     <button className="li" onClick={shareText}>📤 Share as text</button>
                     {recipe.sourceUrl && <a className="li" href={recipe.sourceUrl} target="_blank" rel="noreferrer noopener">🌐 Open original page</a>}
-                    <button className="li" style={{ color: 'var(--bad)' }} onClick={() => confirm(`Delete "${recipe.name}"?`) && del.run()}>🗑 Delete</button>
+                    {!recipe.parentId && <Link className="li" to={`/recipes/new?base=${recipe.id}`}>🌿 New variation</Link>}
+                    {recipe.parentId && (
+                      <button className="li" onClick={() => {
+                        if (!confirm(`Make "${recipe.name}" a standalone recipe? It keeps everything it has now but no longer follows changes to "${base?.name ?? 'its base recipe'}".`)) return;
+                        detachVariation(uid, recipe.id); toast('Now a standalone recipe');
+                      }}>✂️ Make standalone recipe</button>
+                    )}
+                    <button className="li" style={{ color: 'var(--bad)' }} onClick={() => confirm(deleteText) && del.run()}>🗑 Delete</button>
                   </div>
                 </div>
               )}
@@ -79,6 +117,12 @@ export default function RecipeDetail() {
             <Stars value={recipe.rating ?? 0} onChange={(v) => updateRecipe(uid, recipe.id, { rating: v })} size={22} />
             <span className="small muted">{recipe.lastCookedAt ? `Cooked ${relTime(new Date(recipe.lastCookedAt))}` : 'Not cooked yet'}</span>
           </div>
+          {base && <VariationOf base={base} variation={recipe} />}
+          {variations.length > 0 && (
+            <button type="button" className="small linkish" style={{ alignSelf: 'flex-start' }} onClick={() => setVarList(true)}>
+              🌿 {variations.length} variation{variations.length === 1 ? '' : 's'}
+            </button>
+          )}
           {recipe.sharedFrom && (
             <div className="small muted">Saved from <Link to={`/u/${recipe.sharedFrom.uid}`}>{recipe.sharedFrom.name}</Link>'s {recipe.sharedFrom.postId ? 'post' : 'recipes'}</div>
           )}
@@ -106,10 +150,28 @@ export default function RecipeDetail() {
       </RecipeView>
       {del.state === 'pending' && <ActionButton state="pending">Deleting</ActionButton>}
 
+      {varList && <VariationsModal base={recipe} variations={variations} onClose={() => setVarList(false)} />}
       {dialog === 'log' && <LogRecipeModal recipe={recipe} onClose={() => setDialog(null)} />}
       {dialog === 'plan' && <PlanModal recipe={recipe} onClose={() => setDialog(null)} />}
       {dialog === 'grocery' && <GroceryModal recipe={recipe} factor={scale.factor} onClose={() => setDialog(null)} />}
       {dialog === 'share' && <ShareRecipeModal recipe={recipe} onClose={() => setDialog(null)} />}
     </div>
+  );
+}
+
+/** On a variation: the recipe it's based on (a link) and what it changes. */
+function VariationOf({ base, variation }: { base: Recipe; variation: Recipe }) {
+  const changed = (variation.overrides ?? []) as Part[];
+  return (
+    <Link to={`/recipes/${base.id}`} className="variation-of">
+      <Icon name="branch" size={18} />
+      <span className="grow">
+        Variation of <b>{base.name}</b>
+        <span className="small" style={{ display: 'block', opacity: 0.85 }}>
+          {changed.length ? `Changes: ${changed.map((p, i) => (i ? partLabel(p).toLowerCase() : partLabel(p))).join(', ')}` : 'Same as the base recipe apart from the name'}
+        </span>
+      </span>
+      <Icon name="right" size={16} />
+    </Link>
   );
 }

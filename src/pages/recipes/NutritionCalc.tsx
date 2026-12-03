@@ -2,7 +2,7 @@
 // breakdown and sources. Opened from the editor's Nutrition panel, the recipe page and the
 // "Log to diary" dialog; read-only for friends' recipes.
 import { useEffect, useMemo, useState } from 'react';
-import { updateRecipe } from '../../data/recipes';
+import { changeRecipe } from '../../data/recipes';
 import type { Nutrients, Recipe, RecipeSnapshot } from '../../data/types';
 import { ErrorLine, Meter, Modal, NumInput, Seg, Spinner, useToast } from '../../components/ui';
 import { useMe } from '../../hooks/useSession';
@@ -43,7 +43,7 @@ export function CalcNutritionButton({ recipe, size = 'sm', label = '🧮 Calcula
       {open && (
         <CalcNutritionModal recipe={recipe} editable onClose={() => setOpen(false)}
           onApply={(perServing, nutritionCalc) => {
-            updateRecipe(uid, recipe.id, { perServing, perServingSource: 'usda', nutritionCalc });
+            changeRecipe(uid, recipe, { perServing, perServingSource: 'usda', nutritionCalc });
             toast(`${fmtNum(perServing.kcal)} kcal per serving, calculated from USDA data`);
           }} />
       )}
